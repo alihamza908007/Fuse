@@ -34,7 +34,7 @@ export async function resolveInsideRoot(root: string, relativePath: string): Pro
   if (path.isAbsolute(expanded)) {
     throw new Error(`Refusing to resolve an absolute path inside a root: ${expanded}`);
   }
-  const rootReal = await realpath(path.resolve(root));
+  const rootReal = await realpath(path.resolve(expandHome(root)));
   const candidate = path.resolve(rootReal, expanded);
   const resolved = await realpathNearestExisting(candidate);
   if (resolved !== rootReal && !resolved.startsWith(rootReal + path.sep)) {

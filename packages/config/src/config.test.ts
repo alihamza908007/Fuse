@@ -1,7 +1,7 @@
 import { mkdtemp, mkdir, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, afterEach, vi } from "vitest";
 import { loadEnv } from "./env";
 import { resolveInsideRoot } from "./paths";
 import { redact } from "./redact";
@@ -30,6 +30,16 @@ describe("resolveInsideRoot", () => {
     await expect(resolveInsideRoot(root, "../secret.txt")).rejects.toThrow(/outside/i);
     await expect(resolveInsideRoot(root, "memory/escape/secret.txt")).rejects.toThrow(/outside/i);
     await expect(resolveInsideRoot(root, "memory/note.md")).resolves.toContain("memory/note.md");
+  });
+
+  it("expands a tilde-prefixed root", async () => {
+    const home = await mkdtemp(path.join(tmpdir(), "fuse-home-"));
+    vi.stubEnv("HOME", home);
+    const root = path.join(home, "Desktop", "Fuse-Memory");
+    await mkdir(root, { recursive: true });
+    await expect(resolveInsideRoot(path.join("~", "Desktop", "Fuse-Memory"), "memory/note.md")).resolves.toContain(
+      "memory/note.md"
+    );
   });
 });
 
