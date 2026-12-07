@@ -12,6 +12,8 @@ export interface RenderEnvInput {
   workspaceDir: string;
 }
 
+const MAX_PORT = 65535;
+
 export async function selectPort({
   start,
   isFree
@@ -19,13 +21,12 @@ export async function selectPort({
   start: number;
   isFree: (candidate: number) => Promise<boolean>;
 }): Promise<number> {
-  let candidate = start;
-  while (true) {
+  for (let candidate = start; candidate <= MAX_PORT; candidate += 1) {
     if (await isFree(candidate)) {
       return candidate;
     }
-    candidate += 1;
   }
+  throw new Error(`No free port found between ${start} and ${MAX_PORT}`);
 }
 
 export function renderEnv(input: RenderEnvInput): string {
@@ -46,16 +47,30 @@ export function renderEnv(input: RenderEnvInput): string {
   return `${lines.join("\n")}\n`;
 }
 
+const PORT_PROBE_TIMEOUT_MS = 1000;
+
 async function isPortFree(port: number): Promise<boolean> {
   return new Promise((resolve) => {
     const socket = net.connect({ host: "127.0.0.1", port });
-    socket.once("connect", () => {
+    let settled = false;
+    const finish = (free: boolean) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
       socket.destroy();
-      resolve(false);
+      resolve(free);
+    };
+    socket.once("connect", () => {
+      finish(false);
     });
     socket.once("error", () => {
-      resolve(true);
+      finish(true);
     });
+    socket.once("timeout", () => {
+      finish(false);
+    });
+    socket.setTimeout(PORT_PROBE_TIMEOUT_MS);
   });
 }
 
