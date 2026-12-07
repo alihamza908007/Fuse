@@ -1,0 +1,186 @@
+import { type ModelInfo } from "@fuse/contracts";
+import {
+  parseOllamaTagsResponse,
+  parseOllamaVersion,
+  toModelInfo,
+  toOllamaShowModel,
+  type OllamaShowModel,
+  type OllamaTag
+} from "./mapping";
+
+export const DEFAULT_OLLAMA_TIMEOUT_MS = 5000;
+const RETRY_LIMIT = 2;
+const DISCOVERY_CONCURRENCY = 4;
+
+export interface FetchInit {
+  method?: string;
+  body?: string;
+  signal?: AbortSignal;
+}
+
+export type FetchLike = (input: string, init?: FetchInit) => Promise<Response>;
+
+export interface OllamaClientOptions {
+  baseUrl: string;
+  fetchImpl?: FetchLike;
+  timeoutMs?: number;
+}
+
+export interface CheckConnectionResult {
+  status: "ok" | "offline";
+  version: string | null;
+  modelCount: number;
+  latencyMs: number | null;
+  message?: string;
+}
+
+export interface InspectModelResult {
+  name: string;
+  capabilities: string[];
+  contextLength: number | null;
+}
+
+const OFFLINE_MESSAGE = "Ollama is unreachable at the configured local endpoint.";
+
+export class OllamaClient {
+  private readonly baseUrl: string;
+  private readonly fetchImpl: FetchLike;
+  private readonly timeoutMs: number;
+
+  constructor(options: OllamaClientOptions) {
+    this.baseUrl = options.baseUrl.replace(/\/+$/, "");
+    this.fetchImpl = options.fetchImpl ?? ((input: string, init?: FetchInit) => fetch(input, init));
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_OLLAMA_TIMEOUT_MS;
+  }
+
+  async checkConnection(): Promise<CheckConnectionResult> {
+    const startedAt = Date.now();
+    try {
+      const version = parseOllamaVersion(await this.fetchJson("/api/version"));
+      const tagsResponse = await this.fetchJson<{ models?: unknown }>("/api/tags");
+      const tags = parseOllamaTagsResponse(tagsResponse);
+      return {
+        status: "ok",
+        version: version.version,
+        modelCount: tags.length,
+        latencyMs: Date.now() - startedAt
+      };
+    } catch {
+      return {
+        status: "offline",
+        version: null,
+        modelCount: 0,
+        latencyMs: null,
+        message: OFFLINE_MESSAGE
+      };
+    }
+  }
+
+  async listModels(): Promise<ModelInfo[]> {
+    const tagsResponse = await this.fetchJson<{ models?: unknown }>("/api/tags");
+    const tags = parseOllamaTagsResponse(tagsResponse);
+    const models = await this.mapWithConcurrency(
+      tags,
+      DISCOVERY_CONCURRENCY,
+      async (tag: OllamaTag) => {
+        let show: OllamaShowModel = {
+          capabilities: [],
+          contextLength: null,
+          parameterSize: tag.parameterSize,
+          quantization: tag.quantization
+        };
+        try {
+          const showResponse = await this.fetchJson<unknown>("/api/show", {
+            method: "POST",
+            body: JSON.stringify({ model: tag.name })
+          });
+          show = toOllamaShowModel(showResponse);
+        } catch {
+          // Discovery must not invent capabilities when a single model cannot be inspected.
+        }
+        return toModelInfo(tag, show);
+      }
+    );
+    return models;
+  }
+
+  async inspectModel(name: string): Promise<InspectModelResult> {
+    const showResponse = await this.fetchJson<unknown>("/api/show", {
+      method: "POST",
+      body: JSON.stringify({ model: name })
+    });
+    const show = toOllamaShowModel(showResponse);
+    return { name, capabilities: show.capabilities, contextLength: show.contextLength };
+  }
+
+  private async fetchWithRetry(path: string, init?: FetchInit): Promise<Response> {
+    let lastError: Error = new Error("Ollama request failed.");
+    for (let attempt = 0; attempt < RETRY_LIMIT; attempt += 1) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+      try {
+        const response = await this.fetchImpl(this.buildUrl(path), {
+          ...init,
+          signal: controller.signal
+        });
+        if (response.ok) {
+          return response;
+        }
+        if (response.status >= 400 && response.status < 500) {
+          throw new Error(`Ollama returned status ${response.status}.`);
+        }
+        lastError = new Error(`Ollama returned status ${response.status}.`);
+      } catch (error) {
+        if (error instanceof Error && /^Ollama returned status [45]\d\d\.$/.test(error.message)) {
+          // Non-retryable client errors (4xx) must fail immediately; 5xx may retry.
+          if (/^Ollama returned status 4\d\d\.$/.test(error.message)) {
+            throw error;
+          }
+          lastError = error;
+        } else {
+          // Sanitize: never leak base URL, headers, or credentials from runtime errors.
+          lastError = new Error("Ollama request failed.");
+        }
+        if (attempt === RETRY_LIMIT - 1) {
+          break;
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    throw lastError;
+  }
+
+  private async fetchJson<T>(path: string, init?: FetchInit): Promise<T> {
+    const response = await this.fetchWithRetry(path, init);
+    const text = await response.text();
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      throw new Error("Ollama returned an invalid response.");
+    }
+  }
+
+  private buildUrl(path: string): string {
+    return `${this.baseUrl}${path}`;
+  }
+
+  private async mapWithConcurrency<T, R>(
+    items: T[],
+    limit: number,
+    fn: (item: T) => Promise<R>
+  ): Promise<R[]> {
+    const results: R[] = new Array<R>(items.length);
+    let nextIndex = 0;
+    const workerCount = Math.min(limit, items.length);
+    const workers = Array.from({ length: workerCount }, async () => {
+      while (nextIndex < items.length) {
+        const index = nextIndex;
+        nextIndex += 1;
+        results[index] = await fn(items[index] as T);
+      }
+    });
+    await Promise.all(workers);
+    return results;
+  }
+}
