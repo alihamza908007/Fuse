@@ -17,6 +17,7 @@ export default function ChatWorkspace() {
   const [busy, setBusy] = useState(false);
   const [runId, setRunId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
+  const [ollamaOnline, setOllamaOnline] = useState<boolean | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const refreshConversations = useCallback(async () => {
@@ -33,7 +34,10 @@ export default function ChatWorkspace() {
     setNotice("");
   }, []);
 
-  useEffect(() => { void refreshConversations(); }, [refreshConversations]);
+  useEffect(() => {
+    void refreshConversations();
+    fetch("/api/v1/status", { cache: "no-store" }).then((response) => response.ok ? response.json() : null).then((data) => setOllamaOnline(data?.ollamaReachable ?? false)).catch(() => setOllamaOnline(false));
+  }, [refreshConversations]);
   useEffect(() => {
     const query = search.trim();
     if (!query) { setSearchResults([]); return; }
@@ -137,13 +141,13 @@ export default function ChatWorkspace() {
           ))}
           {(search.trim() ? searchResults : conversations).length === 0 && <p className="empty-sidebar">{search.trim() ? "No matching conversations." : "Your conversations will appear here."}</p>}
         </nav>
-        <a className="setup-link" href="/setup"><span>⚙</span> Setup</a>
+        <div className="side-links"><a className="setup-link" href="/command-center"><span>◉</span> Command Center</a><a className="setup-link" href="/memory"><span>◈</span> Memory</a><a className="setup-link" href="/setup"><span>⚙</span> Setup</a></div>
       </aside>
 
       <section className="chat-panel">
         <header className="chat-header">
           <div><div className="eyebrow">PERSONAL WORKSPACE</div><h1>{conversationId ? conversations.find((item) => item.id === conversationId)?.title ?? "Conversation" : "A little more continuity."}</h1></div>
-          <div className="local-badge"><span /> Local · Ollama</div>
+          <div className={`local-badge ${ollamaOnline === false ? "offline" : ""}`}><span /> {ollamaOnline === null ? "Checking local service" : ollamaOnline ? "Ollama connected" : "Ollama offline"}</div>
         </header>
         <div className="message-scroll" aria-live="polite">
           {messages.length === 0 ? (

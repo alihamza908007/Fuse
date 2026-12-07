@@ -40,8 +40,8 @@ describe("memory bootstrap", () => {
     const result = await ensureMemoryDirectory(root);
     // the traversal.md symlink should not resolve outside root
     expect(result.created).not.toContain("traversal.md");
-    // USER.md should still exist and be safe
-    expect(result.existing).toContain("USER.md");
+    // Bootstrap still creates its seed files safely beside the rejected symlink.
+    expect(result.created).toContain("USER.md");
   });
 
   it("listMemoryFiles returns entries with path/size/mtime", async () => {
@@ -72,7 +72,15 @@ describe("memory bootstrap", () => {
     expect(result).toHaveProperty("path");
     expect(result).toHaveProperty("bytes");
     expect(result.bytes).toBeGreaterThan(0);
-    const content = await readFile(result.path, "utf8");
+    const content = await readFile(path.join(root, result.path), "utf8");
     expect(content).toBe("Hello Fuse\n");
+  });
+
+  it("prevents nested traversal and a symlinked write target", async () => {
+    const root = await tempRoot();
+    const outside = await tempRoot();
+    await symlink(outside, path.join(root, "escape"));
+    await expect(writeMemoryFile(root, "../escaped.md", "nope")).rejects.toThrow(/outside|absolute|path/i);
+    await expect(writeMemoryFile(root, "escape/escaped.md", "nope")).rejects.toThrow(/outside/i);
   });
 });

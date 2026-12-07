@@ -1,4 +1,3 @@
-export { AgentLoopInterface } from "./loop";
-export type { AgentStatus, LoopStatus } from "./loop";
+export { default as agentLoop, runOnce, startLoop, stopLoop, getStatus, cancelTask, isTaskCancelled, resumeTask, getCheckpoint, setCheckpoint, listCheckpoints } from "./loop";
+export type { AgentStatus, AgentRunResult, AgentLoopInterface, LoopStatus } from "./loop";
 export type { Checkpoint } from "./checkpoint";
-export { cancelTask, isTaskCancelled, resumeTask } from "./cancel";

@@ -7,6 +7,7 @@ export type {
   OllamaClientOptions
 } from "./client";
 export type { ChatMessage } from "./client";
+export type { EmbeddingResult } from "./client";
 export {
   INVALID_RESPONSE_MESSAGE,
   OllamaTagSchema,

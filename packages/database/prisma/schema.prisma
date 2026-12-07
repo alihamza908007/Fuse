@@ -78,6 +78,30 @@ enum AgentRunStatus {
   CANCELLED
 }
 
+enum MemorySensitivity {
+  NORMAL
+  PRIVATE
+  SECRET
+}
+
+enum MemoryProposalOperation {
+  CREATE
+  UPDATE
+  ARCHIVE
+}
+
+enum MemoryProposalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUPERSEDED
+}
+
+enum MemoryConflictStatus {
+  OPEN
+  RESOLVED
+}
+
 model Conversation {
   id          String              @id @default(cuid())
   title       String              @default("New conversation")
@@ -120,4 +144,100 @@ model AgentRun {
 
   @@index([status, createdAt])
   @@index([conversationId, createdAt])
+}
+
+model MemoryDocument {
+  id          String             @id @default(cuid())
+  relativePath String            @unique
+  documentType String
+  contentHash String
+  sizeBytes   Int
+  mtimeMs     Float
+  importance  Float              @default(0.5)
+  sensitivity MemorySensitivity  @default(NORMAL)
+  status      String             @default("active")
+  embeddingModel String?
+  indexedAt   DateTime?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+  chunks      MemoryChunk[]
+  versions    MemoryVersion[]
+
+  @@index([documentType, status])
+  @@index([sensitivity])
+}
+
+model MemoryChunk {
+  id          String        @id @default(cuid())
+  documentId  String
+  ordinal     Int
+  headingPath String[]
+  startLine   Int
+  endLine     Int
+  content     String        @db.Text
+  embedding   Unsupported("vector(1024)")?
+  searchVector Unsupported("tsvector")? @map("search_vector")
+  document    MemoryDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, ordinal])
+  @@index([documentId])
+}
+
+model MemoryVersion {
+  id           String         @id @default(cuid())
+  documentId   String
+  version      Int
+  contentHash  String
+  snapshotPath String
+  actor        String
+  reason       String?
+  createdAt    DateTime       @default(now())
+  document     MemoryDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, version])
+  @@index([createdAt])
+}
+
+model MemoryProposal {
+  id             String                @id @default(cuid())
+  operation      MemoryProposalOperation
+  targetPath     String
+  proposedContent String?              @db.Text
+  rationale      String                @db.Text
+  evidence       Json
+  confidence     Float
+  importance     Float                 @default(0.5)
+  sensitivity    MemorySensitivity     @default(NORMAL)
+  status         MemoryProposalStatus  @default(PENDING)
+  sourceRunId    String?
+  createdAt      DateTime              @default(now())
+  reviewedAt     DateTime?
+
+  @@index([status, createdAt])
+  @@index([targetPath, status])
+}
+
+model MemoryRetrievalLog {
+  id          String   @id @default(cuid())
+  query       String   @db.Text
+  candidates  Json
+  selected    Json
+  runId       String?
+  createdAt   DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model MemoryConflict {
+  id          String               @id @default(cuid())
+  topic       String
+  paths       String[]
+  statements  Json
+  status      MemoryConflictStatus @default(OPEN)
+  resolution  String?
+  createdAt   DateTime             @default(now())
+  resolvedAt  DateTime?
+
+  @@index([status, createdAt])
+  @@index([topic, status])
 }

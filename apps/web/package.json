@@ -21,6 +21,9 @@
     "@fuse/contracts": "workspace:*",
     "@fuse/observability": "workspace:*",
     "@fuse/database": "workspace:*",
+    "@fuse/config": "workspace:*",
+    "@fuse/memory": "workspace:*",
+    "@fuse/ollama": "workspace:*",
     "zod": "4.6.7"
   },
   "devDependencies": {

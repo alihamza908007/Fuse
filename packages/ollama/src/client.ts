@@ -45,6 +45,11 @@ export interface ChatMessage {
   content: string;
 }
 
+export interface EmbeddingResult {
+  embeddings: number[][];
+  promptTokens: number | null;
+}
+
 const OFFLINE_MESSAGE = "Ollama is unreachable at the configured local endpoint.";
 
 export class OllamaClient {
@@ -138,6 +143,26 @@ export class OllamaClient {
       content: result.message.content,
       promptTokens: typeof result.prompt_eval_count === "number" ? result.prompt_eval_count : null,
       completionTokens: typeof result.eval_count === "number" ? result.eval_count : null
+    };
+  }
+
+  async embed(model: string, input: string | string[], signal?: AbortSignal): Promise<EmbeddingResult> {
+    const response = await this.fetchWithRetry("/api/embed", {
+      method: "POST",
+      body: JSON.stringify({ model, input }),
+      signal
+    });
+    let payload: unknown;
+    try { payload = JSON.parse(await response.text()); }
+    catch { throw new Error("Ollama returned an invalid embedding response."); }
+    if (!payload || typeof payload !== "object") throw new Error("Ollama returned an invalid embedding response.");
+    const result = payload as { embeddings?: unknown; prompt_eval_count?: unknown };
+    if (!Array.isArray(result.embeddings) || !result.embeddings.every((row) => Array.isArray(row) && row.every((value) => typeof value === "number" && Number.isFinite(value)))) {
+      throw new Error("Ollama returned an invalid embedding response.");
+    }
+    return {
+      embeddings: result.embeddings as number[][],
+      promptTokens: typeof result.prompt_eval_count === "number" ? result.prompt_eval_count : null
     };
   }
 

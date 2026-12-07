@@ -2,11 +2,11 @@
 
 **Status:** In progress  
 **Started:** 2026-12-07  
-**Baseline:** User reports completion of Phase 1 foundation. The repository also contains uncommitted work; preserve existing changes.
+**Baseline:** Phase 0 implementation is verified, with workspace initialization awaiting user approval. Phase 1 memory core is implemented and verified; its first live index awaits embedding-role assignment.
 
 ## Phase naming
 
-The Phase 1 implementation plan names the setup, database, worker heartbeat and command-center foundation “Phase 1.” The product design roadmap names those same foundations “Phase 0” and names memory indexing “Phase 1.” This work follows the user's stated sequence: foundation completed, now Phase 2 conversation and agent work. Memory indexing and Explorer remain future work unless the phase boundary is clarified later.
+The canonical numbering follows the product design roadmap: setup, database, worker heartbeat and initial shell are Phase 0; indexed memory is Phase 1; conversation and agent are Phase 2. Phase 2 retrieval and memory tools depend on Phase 1 retrieval services.
 
 ## Design scope
 
@@ -35,12 +35,12 @@ From `docs/superpowers/specs/2026-12-07-fuse-design.md`:
 
 ### Remaining for Phase 2
 
+- Build the context builder on the Phase 1 retrieval API, honoring its token budget and rendering file/line citations.
+- Add approved memory read/search/proposal tools to the native tool registry, including schema validation, authorization, audit and tool activity events.
 - Persisted conversation summaries.
 - Token-by-token Ollama streaming; current SSE reports run/message state and delivers the completed assistant response.
 - Model-role routing and explicit chat-only behavior when no tool-capable primary role is assigned.
-- Context budgeting and retrieval from indexed memory.
-- Native tool registry, schema validation, authorization, audit and tool activity events.
-- Memory read/search/proposal tools, approved-root read-only file tools, and Ollama model tools.
+- Approved-root read-only file tools and Ollama model tools.
 - Planner and bounded tool loop.
 - Regeneration history and reliable worker restart recovery for interrupted runs.
 - Post-response memory extraction proposals.
@@ -48,7 +48,7 @@ From `docs/superpowers/specs/2026-12-07-fuse-design.md`:
 
 ## Verification
 
-No tests or typecheck/build commands have been run in this implementation turn. Workspace dependency links were added to the lockfile without changing resolved third-party packages.
+Foundation and memory-core verification are recorded in [`docs/phase-reports/phase-0.md`](../../phase-reports/phase-0.md) and [`docs/phase-reports/phase-1.md`](../../phase-reports/phase-1.md). Phase 2 implementation-specific verification is still outstanding.
 
 ## Known implementation limits
 

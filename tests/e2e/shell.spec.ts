@@ -1,30 +1,28 @@
-import { test, expect } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
-test("command center renders without crashing", async ({ page }) => {
+test("chat shell links to the foundation workspaces", async ({ page }) => {
   await page.goto("/");
-  // Verify the page loads and shows the command center heading
-  await expect(page.locator("h1")).toContainText("FUSE Command Center");
-  // Verify the health status section is present
-  await expect(page.locator(".system-health")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Message FUSE" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Command Center/ })).toHaveAttribute("href", "/command-center");
+  await expect(page.getByRole("link", { name: /Setup/ })).toHaveAttribute("href", "/setup");
 });
 
-test("model list loads from API", async ({ page }) => {
-  await page.goto("/");
-  // Wait for models to load
-  await expect(page.locator(".available-models")).toBeVisible();
-  // Check that at least some models are displayed or the empty state is shown
-  const modelCount = page.locator(".model-item").count();
-  // Either models are listed or empty state is shown
-  await expect(
-    page.locator(".model-item").first() | page.locator(".empty-state")
-  ).toBeVisible();
+test("command center renders live service readiness", async ({ page }) => {
+  await page.goto("/command-center");
+  await expect(page.getByRole("heading", { name: "Command Center" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Database" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Ollama" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Worker" })).toBeVisible();
 });
 
-test("status pill shows system status", async ({ page }) => {
-  await page.goto("/");
-  // Wait for status to load
-  await expect(page.locator(".status-pill")).toBeVisible();
-  // Check that a status indicator is present
-  const statusIndicators = page.locator(".status-pill");
-  await expect(statusIndicators.first()).toBeVisible();
+test("setup page presents readiness checks", async ({ page }) => {
+  await page.goto("/setup");
+  await expect(page.getByRole("heading", { name: "Make FUSE yours." })).toBeVisible();
+  await expect(page.getByText(/Database/i).first()).toBeVisible();
+});
+
+test("memory explorer renders the canonical file workspace", async ({ page }) => {
+  await page.goto("/memory");
+  await expect(page.getByRole("heading", { name: "Memory", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Reindex memory" })).toBeVisible();
 });

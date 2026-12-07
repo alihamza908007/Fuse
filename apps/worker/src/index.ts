@@ -1,4 +1,3 @@
-import "dotenv-cli";
 import { hostname } from "node:os";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";

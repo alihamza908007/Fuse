@@ -4,6 +4,7 @@ import * as crypto from "node:crypto";
 import { resolveInsideRoot } from "@fuse/config";
 
 export async function ensureMemoryDirectory(root: string): Promise<{ root: string; created: string[]; existing: string[] }> {
+	await fs.mkdir(root, { recursive: true });
 	const rootReal = await resolveInsideRoot(root, "");
 	const dirs = [
 		"memory/daily",
@@ -24,12 +25,17 @@ export async function ensureMemoryDirectory(root: string): Promise<{ root: strin
 	const existing: string[] = [];
 
 	for (const dir of dirs) {
-		const dirPath = path.join(rootReal, dir);
+		const dirPath = await resolveInsideRoot(rootReal, dir);
 		try {
-			await fs.mkdir(dirPath, { recursive: true });
-			created.push(dir);
-		} catch {
+			await fs.access(dirPath);
 			existing.push(dir);
+		} catch {
+			try {
+				await fs.mkdir(dirPath, { recursive: true });
+				created.push(dir);
+			} catch (error) {
+				throw new Error(`Failed to create memory directory ${dir}: ${error instanceof Error ? error.message : "unknown error"}`);
+			}
 		}
 	}
 
@@ -47,16 +53,14 @@ export async function ensureMemoryDirectory(root: string): Promise<{ root: strin
 	];
 
 	for (const relativePath of seedFiles) {
-		const filePath = path.join(rootReal, relativePath);
+		const filePath = await resolveInsideRoot(rootReal, relativePath);
+		await fs.mkdir(path.dirname(filePath), { recursive: true });
 		try {
-			await fs.access(filePath);
-			// File already exists - track as existing
-			existing.push(relativePath);
-		} catch {
-			// File does not exist - create it and track as created
-			await fs.mkdir(path.dirname(filePath), { recursive: true });
-			await fs.writeFile(filePath, getSeedContent(relativePath));
+			await fs.writeFile(filePath, getSeedContent(relativePath), { flag: "wx" });
 			created.push(relativePath);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "EEXIST") existing.push(relativePath);
+			else throw new Error(`Failed to seed ${relativePath}: ${error instanceof Error ? error.message : "unknown error"}`);
 		}
 	}
 
@@ -68,34 +72,29 @@ function getSeedContent(relativePath: string): string {
 		return JSON.stringify({ schemaVersion: 1, files: {}, embeddingModel: null, embeddingDimension: null }, null, 2);
 	}
 	if (relativePath === "USER.md") {
-		return "---\nname: \nhandles: \npreferences: \n---\n";
+		return "---\nid: user_profile\ntype: user\ntitle: User Profile\ntags: []\nimportance: 1\nsensitivity: normal\nstatus: active\nsources: []\n---\n\n# About the user\n\nAdd stable profile details and preferences here.\n";
 	}
 	if (relativePath === "MEMORY.md") {
-		return "---\nschemaVersion: 1\nfiles: {}\nembeddingModel: null\nembeddingDimension: null\n---\n";
+		return "---\nid: long_term_memory\ntype: long_term\ntitle: Long-term Memory\ntags: []\nimportance: 1\nsensitivity: normal\nstatus: active\nsources: []\n---\n\n# Important context\n\nA concise index of stable facts, decisions, lessons and active project links.\n";
 	}
 	if (relativePath === "AGENTS.md") {
-		return "---\nrules: \n---\n";
+		return "---\nid: agent_rules\ntype: instructions\ntitle: Agent Rules\ntags: []\nimportance: 1\nsensitivity: normal\nstatus: active\nsources: []\n---\n\n# Rules\n\nAdd durable rules for how FUSE should work with this memory.\n";
 	}
 	if (relativePath.startsWith("instructions/")) {
-		return "---\nstandingInstructions: |\nGeneral guidelines.\n---\n";
+		const title = relativePath.endsWith("standing-instructions.md") ? "Standing Instructions" : "Agent Rules";
+		return `---\nid: ${relativePath.replace(/[^a-z0-9]+/gi, "_").toLowerCase()}\ntype: instructions\ntitle: ${title}\ntags: []\nimportance: 0.9\nsensitivity: normal\nstatus: active\nsources: []\n---\n\n# ${title}\n\nGeneral guidelines.\n`;
 	}
-	return "---\n---\n";
+	const title = path.basename(relativePath, ".md").replace(/[-_]/g, " ");
+	const type = relativePath === "IDENTITY.md" || relativePath === "SOUL.md" ? "identity" : "note";
+	return `---\nid: ${relativePath.replace(/[^a-z0-9]+/gi, "_").toLowerCase()}\ntype: ${type}\ntitle: ${title}\ntags: []\nimportance: 0.5\nsensitivity: normal\nstatus: active\nsources: []\n---\n\n# ${title}\n\n`;
 }
 
 export async function ensureWorkspaceDirectory(root: string): Promise<{ root: string; created: boolean }> {
+	let existed = true;
+	try { await fs.access(root); } catch { existed = false; }
+	await fs.mkdir(root, { recursive: true });
 	const rootReal = await resolveInsideRoot(root, "");
-	try {
-		await fs.mkdir(rootReal, { recursive: true });
-		let stat;
-		try {
-			stat = await fs.stat(rootReal);
-			return { root: rootReal, created: false };
-		} catch {
-			return { root: rootReal, created: true };
-		}
-	} catch {
-		return { root: rootReal, created: false };
-	}
+	return { root: rootReal, created: !existed };
 }
 
 export async function listMemoryFiles(root: string): Promise<Array<{ path: string; size: number; mtimeMs: number }>> {
@@ -113,7 +112,7 @@ export async function listMemoryFiles(root: string): Promise<Array<{ path: strin
 				entries.push(...subFiles);
 			} else if (item.isFile() && item.name.endsWith(".md")) {
 				const stat = await fs.stat(fullPath);
-				const relPath = path.relative(rootReal, fullPath).replace(path.sep, "/");
+			const relPath = path.relative(rootReal, fullPath).split(path.sep).join("/");
 				entries.push({ path: relPath, size: stat.size, mtimeMs: stat.mtimeMs });
 			}
 		}
@@ -126,7 +125,7 @@ export async function listMemoryFiles(root: string): Promise<Array<{ path: strin
 
 export async function readMemoryFile(root: string, relativePath: string): Promise<{ content: string; mtimeMs: number }> {
 	const rootReal = await resolveInsideRoot(root, "");
-	const fullPath = path.join(rootReal, relativePath);
+	const fullPath = await resolveInsideRoot(rootReal, relativePath);
 	const content = await fs.readFile(fullPath, "utf8");
 	const stat = await fs.stat(fullPath);
 	return { content, mtimeMs: stat.mtimeMs };
@@ -140,7 +139,7 @@ export async function writeMemoryFile(root: string, relativePath: string, conten
 		throw new Error(`Invalid path: ${relativePath}`);
 	}
 
-	const fullPath = path.join(rootReal, normalized);
+	const fullPath = await resolveInsideRoot(rootReal, normalized);
 	const tmpPath = fullPath + `.tmp-${crypto.randomBytes(4).toString("hex")}`;
 
 	try {

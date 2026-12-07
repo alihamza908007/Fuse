@@ -11,6 +11,8 @@
     "dev": "pnpm --parallel --filter @fuse/web --filter @fuse/worker dev",
     "dev:web": "pnpm --filter @fuse/web dev",
     "dev:worker": "pnpm --filter @fuse/worker dev",
+    "setup": "pnpm install && pnpm tsx scripts/init-env.ts && pnpm db:up && pnpm db:deploy && pnpm setup:verify",
+    "setup:verify": "pnpm tsx scripts/setup-verify.ts",
     "build": "pnpm --filter @fuse/web build",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
@@ -23,6 +25,11 @@
     "db:migrate": "pnpm --filter @fuse/database migrate:dev",
     "db:migrate:create": "pnpm --filter @fuse/database migrate:create",
     "db:deploy": "pnpm --filter @fuse/database migrate:deploy"
+  },
+  "dependencies": {
+    "@fuse/config": "workspace:*",
+    "@fuse/database": "workspace:*",
+    "@fuse/ollama": "workspace:*"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",

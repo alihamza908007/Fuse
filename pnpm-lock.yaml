@@ -7,6 +7,16 @@ settings:
 importers:
 
   .:
+    dependencies:
+      '@fuse/config':
+        specifier: workspace:*
+        version: link:packages/config
+      '@fuse/database':
+        specifier: workspace:*
+        version: link:packages/database
+      '@fuse/ollama':
+        specifier: workspace:*
+        version: link:packages/ollama
     devDependencies:
       '@eslint/js':
         specifier: ^9.39.1
@@ -41,15 +51,24 @@ importers:
 
   apps/web:
     dependencies:
+      '@fuse/config':
+        specifier: workspace:*
+        version: link:../../packages/config
       '@fuse/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
       '@fuse/database':
         specifier: workspace:*
         version: link:../../packages/database
+      '@fuse/memory':
+        specifier: workspace:*
+        version: link:../../packages/memory
       '@fuse/observability':
         specifier: workspace:*
         version: link:../../packages/observability
+      '@fuse/ollama':
+        specifier: workspace:*
+        version: link:../../packages/ollama
       next:
         specifier: 16.5.0
         version: 16.5.0(@playwright/test@1.65.2)(@types/node@22.20.7)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -115,6 +134,9 @@ importers:
 
   packages/agent:
     dependencies:
+      '@fuse/config':
+        specifier: workspace:*
+        version: link:../config
       '@fuse/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -180,15 +202,24 @@ importers:
       '@fuse/observability':
         specifier: workspace:*
         version: link:../observability
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
 
   packages/memory:
     dependencies:
       '@fuse/config':
         specifier: workspace:*
         version: link:../config
+      '@fuse/database':
+        specifier: workspace:*
+        version: link:../database
+      '@fuse/ollama':
+        specifier: workspace:*
+        version: link:../ollama
+      yaml:
+        specifier: ^2.4.2
+        version: 2.8.2
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^22.12.0
@@ -2288,6 +2319,11 @@ packages:
     resolution: {integrity: sha512-BN22B5eaMMI9UMtjrGd5g5eCYPpCPDUy0FJXbYsaT5zYxjFOckS53SQDE3pWkVoWpHXVb3BrYcEN4Twa55B5cA==}
     engines: {node: '>=0.10.0'}
 
+  yaml@2.8.2:
+    resolution: {integrity: sha512-mplynKqc1C2hTVYxd0PU2xQAc22TI1vShAYGksCCfxbn/dFwnHTNi1bvYsBTkhdUNtGIf5xNOg938rrSSYvS9A==}
+    engines: {node: '>= 14.6'}
+    hasBin: true
+
   yocto-queue@0.1.0:
     resolution: {integrity: sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q==}
     engines: {node: '>=10'}
@@ -4078,6 +4114,8 @@ snapshots:
   why-is-node-running@3.2.1: {}
 
   word-wrap@1.2.5: {}
+
+  yaml@2.8.2: {}
 
   yocto-queue@0.1.0: {}
 

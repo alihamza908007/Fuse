@@ -3,8 +3,15 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
   "dependencies": {
-    "@fuse/config": "workspace:*"
+    "@fuse/config": "workspace:*",
+    "@fuse/database": "workspace:*",
+    "@fuse/ollama": "workspace:*",
+    "yaml": "^2.4.2",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.12.0",

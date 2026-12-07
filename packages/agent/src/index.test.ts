@@ -1,85 +1,44 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { startLoop, stopLoop, runOnce, cancelTask, resumeTask, getCheckpoint, setCheckpoint, LoopStatus } from "./index";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cancelTask, getCheckpoint, resumeTask, runOnce, setCheckpoint, startLoop, stopLoop } from "./index";
+import type { LoopStatus } from "./index";
 
-describe("agent loop", () => {
-  beforeEach(() => {
-    stopLoop();
+let memoryRoot = "";
+
+beforeEach(async () => {
+  memoryRoot = await mkdtemp(path.join(tmpdir(), "fuse-agent-test-"));
+  vi.stubEnv("DATABASE_URL", "postgresql://fuse:fuse@127.0.0.1:55432/fuse");
+  vi.stubEnv("FUSE_MEMORY_DIR", memoryRoot);
+  stopLoop();
+});
+
+afterEach(async () => {
+  stopLoop();
+  vi.unstubAllEnvs();
+  await rm(memoryRoot, { recursive: true, force: true });
+});
+
+describe("agent foundation helpers", () => {
+  it("starts and stops the polling loop more than once", () => {
+    startLoop(); startLoop(); stopLoop(); stopLoop();
   });
 
-  afterEach(() => {
-    stopLoop();
+  it("returns an explicit result from one loop iteration", async () => {
+    await expect(runOnce()).resolves.toEqual({ status: "completed" });
   });
 
-  describe("startLoop", () => {
-    it("is a function", () => {
-      expect(startLoop).toBeDefined();
-    });
-
-    it("can be called multiple times without error on second call", () => {
-      startLoop();
-      // Second call should warn but not crash
-      startLoop();
-    });
+  it("persists, cancels and resumes task records under the configured memory root", () => {
+    const taskId = "agent-test-task";
+    setCheckpoint(taskId, "checkpoint output");
+    expect(getCheckpoint(taskId)?.data?.output).toBe("checkpoint output");
+    cancelTask(taskId);
+    expect(resumeTask(taskId).resumed).toBe(true);
   });
 
-  describe("stopLoop", () => {
-    it("is a function", () => {
-      expect(stopLoop).toBeDefined();
-    });
-
-    it("stops a running loop without error", () => {
-      startLoop();
-      stopLoop();
-    });
-  });
-
-  describe("runOnce", () => {
-    it("is a function", () => {
-      expect(runOnce).toBeDefined();
-    });
-
-    it("returns a status object", async () => {
-      const result = await runOnce();
-      expect(result).toHaveProperty("status");
-    });
-  });
-
-  describe("cancelTask", () => {
-    it("does not throw on non-existent task", () => {
-      cancelTask("non-existent-id");
-    });
-
-    it("marks a running task as failed", () => {
-      cancelTask("some-id");
-    });
-  });
-
-  describe("resumeTask", () => {
-    it("does not throw on invalid task", () => {
-      resumeTask("non-existent-id");
-    });
-  });
-
-  describe("getCheckpoint", () => {
-    it("returns null for non-existent checkpoint", async () => {
-      const result = await getCheckpoint("non-existent-task");
-      expect(result).toBeNull();
-    });
-  });
-
-  describe("setCheckpoint", () => {
-    it("saves and retrieves a checkpoint", async () => {
-      const taskId = "test-checkpoint-task";
-      await setCheckpoint(taskId, "test output data");
-      const loaded = await getCheckpoint(taskId);
-      expect(loaded).not.toBeNull();
-    });
-  });
-
-  describe("LoopStatus type", () => {
-    it("has expected structure", () => {
-      const ls: LoopStatus = { isRunning: false, activeTaskCount: 0, runningTasks: [] };
-      expect(ls.isRunning).toBe(false);
-    });
+  it("exposes typed loop status", () => {
+    const status: LoopStatus = { isRunning: false, activeTaskCount: 0, runningTasks: [] };
+    expect(status.isRunning).toBe(false);
   });
 });

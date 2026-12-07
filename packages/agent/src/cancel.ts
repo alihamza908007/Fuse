@@ -1,13 +1,12 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import * as os from "node:os";
-import { v4 as uuidv4 } from "uuid";
 import { createLogger } from "@fuse/observability";
+import { loadEnv } from "@fuse/config";
 
 const logger = createLogger("cancel");
 
-const MEMORY_DIR = path.join(os.homedir(), "Desktop", "Fuse-Memory");
-const CHECKPOINTS_DIR = path.join(MEMORY_DIR, "checkpoints");
+function checkpointsDir(): string { return path.join(loadEnv().FUSE_MEMORY_DIR, "checkpoints"); }
+function assertTaskId(taskId: string): void { if (!/^[A-Za-z0-9_-]{1,120}$/.test(taskId)) throw new Error("Invalid task ID."); }
 
 export interface CancelRecord {
   taskId: string;
@@ -20,9 +19,11 @@ export interface ResumeRecord {
 }
 
 export function ensureCheckpointsDir() {
+  fs.mkdirSync(checkpointsDir(), { recursive: true });
 }
 
 export function cancelTask(taskId: string): CancelRecord {
+  assertTaskId(taskId);
   const cancelledAt = new Date().toISOString();
 
   const cancelRecord: CancelRecord = {
@@ -31,7 +32,7 @@ export function cancelTask(taskId: string): CancelRecord {
   };
 
   ensureCheckpointsDir();
-  const filePath = path.join(CHECKPOINTS_DIR, `${taskId}.cancel`);
+  const filePath = path.join(checkpointsDir(), `${taskId}.cancel`);
   fs.writeFileSync(filePath, JSON.stringify(cancelRecord, null, 2));
 
   logger.info(`Task ${taskId} cancelled`, { cancelledAt });
@@ -39,17 +40,19 @@ export function cancelTask(taskId: string): CancelRecord {
 }
 
 export function isTaskCancelled(taskId: string): boolean {
-  const cancelFile = path.join(CHECKPOINTS_DIR, `${taskId}.cancel`);
+  assertTaskId(taskId);
+  const cancelFile = path.join(checkpointsDir(), `${taskId}.cancel`);
   return fs.existsSync(cancelFile);
 }
 
 export function resumeTask(taskId: string): { resumed: boolean; resumeRecord: ResumeRecord | null } {
+  assertTaskId(taskId);
   if (!isTaskCancelled(taskId)) {
     logger.info(`Task ${taskId} is not cancelled, cannot resume`);
     return { resumed: false, resumeRecord: null };
   }
 
-  const cancelFile = path.join(CHECKPOINTS_DIR, `${taskId}.cancel`);
+  const cancelFile = path.join(checkpointsDir(), `${taskId}.cancel`);
   if (fs.existsSync(cancelFile)) {
     fs.unlinkSync(cancelFile);
   }

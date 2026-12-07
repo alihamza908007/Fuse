@@ -1,4 +1,6 @@
-# FUSE Phase 1 — Foundation Implementation Plan
+# FUSE Phase 0 — Foundation Implementation Plan
+
+**Status:** Implementation verified; workspace initialization acceptance is pending user approval. See [`docs/phase-reports/phase-0.md`](../../phase-reports/phase-0.md).
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -160,7 +162,7 @@ Fuse/
 │       └── setup.spec.ts
 └── docs/
     ├── runbook.md
-    └── phase-reports/phase-1.md
+    └── phase-reports/phase-0.md
 ```
 
 ---
@@ -1268,7 +1270,7 @@ Expected: FAIL because the modules do not exist.
 - `heartbeat.ts` exports `runHeartbeatOnce` and a `startHeartbeat({ intervalMs, ... })` helper that returns a stop function. A failed heartbeat is logged and retried on the next interval; it never crashes the worker.
 - `apps/worker` scripts are `"dev": "dotenv -e ../../.env -- tsx watch src/index.ts"`, `"start": "dotenv -e ../../.env -- tsx src/index.ts"`, and `"typecheck": "tsc --noEmit -p tsconfig.json"`. It declares `dotenv-cli: "11.0.0"` as a devDependency.
 - `apps/worker/src/index.ts` reads the environment loaded by its `dotenv-cli` scripts, calls `loadEnv()`, creates a Prisma client and logger, generates a stable worker ID from `hostname + pid`, starts the heartbeat, and handles `SIGINT`/`SIGTERM` by stopping the timer and disconnecting.
-- The worker must not start web servers or read memory files in Phase 1.
+- The worker must not start web servers or read memory files in Phase 0.
 
 - [ ] **Step 4: Run tests and typecheck**
 
@@ -1363,7 +1365,7 @@ Set `next.config.ts` to `transpilePackages: ["@fuse/config", "@fuse/contracts", 
 
 Import the font CSS in `layout.tsx`. Build the shell with:
 
-- a fixed left rail with `Command Center`, `Setup`, and a disabled `Memory` item labelled “Phase 2” (disabled is honest, not fake);
+- a fixed left rail with `Command Center`, `Setup`, and a disabled `Memory` item labelled “Phase 1” (disabled is honest, not fake);
 - a top bar with the FUSE wordmark, “Local-first personal agent” subtitle, and an Ollama status pill showing “Checking” until real data arrives;
 - a main area with an empty state: “Your agent is not configured yet. Start with model roles.” and a real link to `/setup`;
 - dark-first tokens: background `#0A0B0D`, surface `#111419`, elevated `#171B21`, border `#262C35`, text `#E7E9EC`, muted `#8C95A3`, amber `#D9A441`, teal `#5FB49C`, red `#D96C6C`, blue `#7AA2F7`;
@@ -1661,15 +1663,15 @@ git commit -m "feat: add real setup and command center"
 
 ---
 
-### Task 11: Documentation, runbook and Phase 1 verification
+### Task 11: Documentation, runbook and Phase 0 verification
 
 **Files:**
-- Create: `README.md`, `docs/runbook.md`, `docs/phase-reports/phase-1.md`, `scripts/setup-verify.ts`
+- Create: `README.md`, `docs/runbook.md`, `docs/phase-reports/phase-0.md`, `scripts/setup-verify.ts`
 - Modify: `package.json` (add `setup` and `setup:verify` scripts)
 
 **Interfaces:**
 - Consumes: everything from Tasks 1–10.
-- Produces: a reproducible local setup and an honest Phase 1 report.
+- Produces: a reproducible local setup and an honest Phase 0 report.
 
 - [ ] **Step 1: Add the setup script**
 
@@ -1693,11 +1695,11 @@ Add `setup:verify` as a small script that loads the root `.env` at startup (`pro
 - how to recover from a port conflict (change `FUSE_DB_PORT`, update `DATABASE_URL`, restart);
 - how to recover from a wrong password (regenerate `.env`, recreate only the FUSE container after backing up, never touch Brain-Bash);
 - how to verify pgvector;
-- what is deferred to Phase 2 (chat, memory indexing, tools).
+- what is deferred to Phase 1 (memory indexing) and Phase 2 (chat and tools).
 
-- [ ] **Step 3: Write the Phase 1 report**
+- [ ] **Step 3: Write the Phase 0 report**
 
-Include: implemented capabilities, files, architecture changes, commands run, test results, known limitations (no chat, no memory index, no tasks yet), and next phase. Do not claim Phase 1 is the full agent.
+Include: implemented capabilities, files, architecture changes, commands run, test results, known limitations (no chat, no memory index, no tasks yet), and next phase. Do not claim Phase 0 is the full agent.
 
 - [ ] **Step 4: Run the full verification**
 
@@ -1716,22 +1718,23 @@ Expected: all checks pass; the database container is healthy; the web build succ
 
 ```bash
 git add README.md docs package.json
-git commit -m "docs: add phase 1 runbook and report"
+git commit -m "docs: record phase 0 and phase 1 verification"
 ```
 
 ---
 
-## Phase 1 Acceptance
+## Phase 0 Acceptance
 
-Phase 1 is complete only when:
+Phase 0 is complete only when:
 
-- `pnpm setup` creates a local `.env`, starts `fuse-db`, applies migrations and verifies the environment.
-- `pnpm dev` starts the web app on `127.0.0.1:3210` and the worker heartbeat.
-- The command center and setup page use real API data, including a truthful offline state.
-- The memory directory and workspace are created safely and never overwrite existing files.
-- `bge-m3` and the installed model list are discovered dynamically; no model name is hardcoded.
-- Health reports database, Ollama, worker and memory status without exposing secrets or internal Ollama config.
-- Unit, integration and e2e tests pass.
-- No SQLite, cloud inference, fake dashboard data, shell execution or unapproved filesystem writes exist.
+- [x] Setup steps are verified: existing `.env` retained, dedicated `fuse-db` reachable, migrations applied, and environment checked. The aggregate `pnpm setup` command was not rerun; see the report.
+- [x] `pnpm dev` starts the web app on `127.0.0.1:3210` and worker heartbeat; `/api/v1/status` reported `workerOnline: true`.
+- [x] Command Center and Setup use real API data, including truthful unavailable states.
+- [x] Memory/workspace bootstrap code is path-safe and does not overwrite existing files.
+- [ ] User approves creation of the configured workspace directory in Setup; current status is `workspaceReady: false`.
+- [x] Installed models and capabilities are discovered dynamically; no model name is hardcoded.
+- [x] Health reports database, Ollama, worker and memory status without exposing secrets or internal Ollama config.
+- [x] Unit, integration and e2e tests pass.
+- [x] The implementation uses PostgreSQL, local Ollama, live dashboard data and approved-root filesystem writes; no SQLite or arbitrary shell execution was introduced.
 
-Known Phase 1 limitation: there is no chat, memory extraction, agent loop, durable task queue, dreaming or proactivity yet. Those begin in Phase 2 and Phase 3.
+At the Phase 0 boundary there was no indexed memory core. Phase 1 is now implemented and verified; Phase 2 still needs retrieval-backed agent context and memory tools. Durable tasks, dreaming and proactivity remain later roadmap work. The live workspace directory is not initialized; the user must approve it in Setup.

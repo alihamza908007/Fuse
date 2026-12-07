@@ -1,20 +1,21 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import * as os from "node:os";
-import { v4 as uuidv4 } from "uuid";
 import { createLogger } from "@fuse/observability";
-import { z } from "zod";
+import * as z from "zod";
+import { loadEnv } from "@fuse/config";
 
 const logger = createLogger("checkpoint");
 
-const MEMORY_DIR = path.join(os.homedir(), "Desktop", "Fuse-Memory");
-
-const CHECKPOINTS_DIR = path.join(MEMORY_DIR, "checkpoints");
+function checkpointsDir(): string { return path.join(loadEnv().FUSE_MEMORY_DIR, "checkpoints"); }
+function checkpointPath(taskId: string): string {
+  if (!/^[A-Za-z0-9_-]{1,120}$/.test(taskId)) throw new Error("Invalid task ID.");
+  return path.join(checkpointsDir(), `${taskId}.json`);
+}
 
 const CheckpointSchema = z.object({
   taskId: z.string(),
   status: z.string(),
-  data: z.record(z.unknown()).optional(),
+  data: z.record(z.string(), z.unknown()).optional(),
   createdAt: z.string(),
 });
 
@@ -26,29 +27,30 @@ export interface Checkpoint {
 }
 
 export function ensureCheckpointsDir() {
-  if (!fs.existsSync(CHECKPOINTS_DIR)) {
-    fs.mkdirSync(CHECKPOINTS_DIR, { recursive: true });
-  }
+  fs.mkdirSync(checkpointsDir(), { recursive: true });
 }
 
-export function setCheckpoint(taskId: string, data: Partial<Checkpoint> = {}): Checkpoint {
+export function setCheckpoint(taskId: string, data: Partial<Checkpoint> | string = {}): Checkpoint {
   ensureCheckpointsDir();
+  const details = typeof data === "string" ? { status: "completed", data: { output: data } } : data;
   const checkpoint: Checkpoint = {
     taskId,
-    status: data.status || "running",
-    data: data.data,
+    status: details.status || "running",
+    data: details.data,
     createdAt: new Date().toISOString(),
   };
 
-  const filePath = path.join(CHECKPOINTS_DIR, `${taskId}.md`);
-  fs.writeFileSync(filePath, JSON.stringify(checkpoint, null, 2) as string);
+  const filePath = checkpointPath(taskId);
+  const temporaryPath = `${filePath}.tmp-${process.pid}`;
+  fs.writeFileSync(temporaryPath, JSON.stringify(checkpoint, null, 2));
+  fs.renameSync(temporaryPath, filePath);
 
   logger.info(`Checkpoint saved for task ${taskId}`, { filePath });
   return checkpoint;
 }
 
 export function getCheckpoint(taskId: string): Checkpoint | null {
-  const filePath = path.join(CHECKPOINTS_DIR, `${taskId}.md`);
+  const filePath = checkpointPath(taskId);
   if (!fs.existsSync(filePath)) {
     return null;
   }
@@ -61,12 +63,13 @@ export function getCheckpoint(taskId: string): Checkpoint | null {
 
 export function listCheckpoints(): Checkpoint[] {
   ensureCheckpointsDir();
-  const files = fs.readdirSync(CHECKPOINTS_DIR);
+  const directory = checkpointsDir();
+  const files = fs.readdirSync(directory);
   const checkpoints: Checkpoint[] = [];
 
   for (const file of files) {
-    if (!file.endsWith(".md")) continue;
-    const filePath = path.join(CHECKPOINTS_DIR, file);
+    if (!file.endsWith(".json")) continue;
+    const filePath = path.join(directory, file);
     const raw = fs.readFileSync(filePath, "utf-8");
     try {
       const parsed = CheckpointSchema.parse(JSON.parse(raw));
