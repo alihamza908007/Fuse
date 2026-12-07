@@ -1,0 +1,65 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum ModelRoleName {
+  PRIMARY
+  FAST
+  MEMORY
+  EMBEDDING
+  VISION
+}
+
+enum RootMode {
+  READ_ONLY
+  READ_WRITE
+  ARTIFACT_WRITE
+}
+
+model AppSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+model ModelRole {
+  role      ModelRoleName @id
+  modelName String?
+  enabled   Boolean       @default(true)
+  options   Json?
+  updatedAt DateTime      @updatedAt
+}
+
+model ApprovedRoot {
+  id        String   @id @default(cuid())
+  path      String   @unique
+  label     String
+  mode      RootMode
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model AuditEvent {
+  id         String   @id @default(cuid())
+  actor      String
+  action     String
+  targetType String
+  targetId   String?
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([targetType, targetId])
+}
+
+model WorkerHeartbeat {
+  workerId   String @id
+  version    String
+  lastSeenAt DateTime
+  metadata   Json?
+}

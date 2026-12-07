@@ -1,0 +1,23 @@
+name: fuse
+
+services:
+  fuse-db:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-fuse}
+      POSTGRES_USER: ${POSTGRES_USER:-fuse}
+      POSTGRES_PASSWORD: ${FUSE_DB_PASSWORD:?FUSE_DB_PASSWORD is required}
+    ports:
+      - "127.0.0.1:${FUSE_DB_PORT:-55432}:5432"
+    volumes:
+      - fuse_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  fuse_pgdata:
+    name: fuse_pgdata
