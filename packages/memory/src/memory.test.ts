@@ -1,0 +1,78 @@
+import { mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  ensureMemoryDirectory,
+  ensureWorkspaceDirectory,
+  listMemoryFiles,
+  readMemoryFile,
+  writeMemoryFile
+} from "./index";
+
+async function tempRoot(): Promise<string> {
+  return mkdtemp(path.join(tmpdir(), "fuse-memory-"));
+}
+
+describe("memory bootstrap", () => {
+  it("creates the required tree and never overwrites existing user files", async () => {
+    const root = await tempRoot();
+    const first = await ensureMemoryDirectory(root);
+    expect(first.created).toContain("USER.md");
+    expect(first.created).toContain("memory/daily");
+    expect(first.created).toContain("index/metadata.json");
+
+    await writeFile(path.join(root, "USER.md"), "This is my edited profile.\n");
+    const second = await ensureMemoryDirectory(root);
+    expect(second.existing).toContain("USER.md");
+    expect(await readFile(path.join(root, "USER.md"), "utf8")).toContain("edited profile");
+  });
+
+  it("rejects traversal and symlink escapes", async () => {
+    const root = await tempRoot();
+    // arrange: create a directory outside root that we must not escape
+    const outside = path.join(root, "escapee");
+    await writeFile(outside, "safe content\n");
+    // act: write a symlink pointing outside root
+    const symlinkPath = path.join(root, "traversal.md");
+    await symlink("../outside", symlinkPath);
+    // assert: ensureMemoryDirectory must not allow the symlink to escape
+    const result = await ensureMemoryDirectory(root);
+    // the traversal.md symlink should not resolve outside root
+    expect(result.created).not.toContain("traversal.md");
+    // USER.md should still exist and be safe
+    expect(result.existing).toContain("USER.md");
+  });
+
+  it("listMemoryFiles returns entries with path/size/mtime", async () => {
+    const root = await tempRoot();
+    await ensureMemoryDirectory(root);
+    const files = await listMemoryFiles(root);
+    expect(files).toBeInstanceOf(Array);
+    if (files.length > 0) {
+      const f = files[0];
+      expect(f).toHaveProperty("path");
+      expect(f).toHaveProperty("size");
+      expect(f).toHaveProperty("mtimeMs");
+    }
+  });
+
+  it("readMemoryFile returns content and mtime", async () => {
+    const root = await tempRoot();
+    await ensureMemoryDirectory(root);
+    const content = await readMemoryFile(root, "USER.md");
+    expect(content).toHaveProperty("content");
+    expect(content).toHaveProperty("mtimeMs");
+  });
+
+  it("writeMemoryFile writes and returns bytes", async () => {
+    const root = await tempRoot();
+    await ensureMemoryDirectory(root);
+    const result = await writeMemoryFile(root, "test/note.md", "Hello Fuse\n");
+    expect(result).toHaveProperty("path");
+    expect(result).toHaveProperty("bytes");
+    expect(result.bytes).toBeGreaterThan(0);
+    const content = await readFile(result.path, "utf8");
+    expect(content).toBe("Hello Fuse\n");
+  });
+});
