@@ -40,6 +40,11 @@ export interface InspectModelResult {
   contextLength: number | null;
 }
 
+export interface ChatMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
 const OFFLINE_MESSAGE = "Ollama is unreachable at the configured local endpoint.";
 
 export class OllamaClient {
@@ -113,11 +118,36 @@ export class OllamaClient {
     return { name, capabilities: show.capabilities, contextLength: show.contextLength };
   }
 
+  async chat(model: string, messages: ChatMessage[], signal?: AbortSignal): Promise<{ content: string; promptTokens: number | null; completionTokens: number | null }> {
+    const response = await this.fetchWithRetry("/api/chat", {
+      method: "POST",
+      body: JSON.stringify({ model, messages, stream: false }),
+      signal
+    });
+    const text = await response.text();
+    let payload: unknown;
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      throw new Error("Ollama returned an invalid chat response.");
+    }
+    if (!payload || typeof payload !== "object") throw new Error("Ollama returned an invalid chat response.");
+    const result = payload as { message?: { content?: unknown }; prompt_eval_count?: unknown; eval_count?: unknown };
+    if (typeof result.message?.content !== "string") throw new Error("Ollama returned an invalid chat response.");
+    return {
+      content: result.message.content,
+      promptTokens: typeof result.prompt_eval_count === "number" ? result.prompt_eval_count : null,
+      completionTokens: typeof result.eval_count === "number" ? result.eval_count : null
+    };
+  }
+
   private async fetchWithRetry(path: string, init?: FetchInit): Promise<Response> {
     let lastError: Error = new Error("Ollama request failed.");
     for (let attempt = 0; attempt < RETRY_LIMIT; attempt += 1) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+      const abortFromCaller = () => controller.abort();
+      init?.signal?.addEventListener("abort", abortFromCaller, { once: true });
       try {
         const response = await this.fetchImpl(this.buildUrl(path), {
           ...init,
@@ -146,6 +176,7 @@ export class OllamaClient {
         }
       } finally {
         clearTimeout(timer);
+        init?.signal?.removeEventListener("abort", abortFromCaller);
       }
     }
     throw lastError;

@@ -1,0 +1,35 @@
+{
+  "name": "@fuse/web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "packageManager": "pnpm@10.28.1",
+  "engines": {
+    "node": "^22.12.0 || ^24.0.0 || >=26.0.0"
+  },
+  "next": "16.5.0",
+  "scripts": {
+    "dev": "dotenv -e ../../.env -- next dev --hostname 127.0.0.1 --port 3210",
+    "build": "dotenv -e ../../.env -- next build",
+    "start": "dotenv -e ../../.env -- next start --hostname 127.0.0.1 --port 3210",
+    "typecheck": "next typegen && tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "next": "16.5.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "@fuse/contracts": "workspace:*",
+    "@fuse/observability": "workspace:*",
+    "@fuse/database": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0",
+    "@types/node": "^22.12.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "postcss": "^8.4.31",
+    "tailwindcss": "^4.3.5",
+    "autoprefixer": "^10.4.16"
+  }
+}

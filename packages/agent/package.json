@@ -1,0 +1,21 @@
+{
+  "name": "@fuse/agent",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@fuse/observability": "workspace:*",
+    "@fuse/contracts": "workspace:*",
+    "zod": "^4.6.7",
+    "uuid": "^10.0.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0",
+    "@types/node": "^22.19.1",
+    "vitest": "^3.0.0"
+  }
+}

@@ -63,3 +63,61 @@ model WorkerHeartbeat {
   lastSeenAt DateTime
   metadata   Json?
 }
+
+enum ConversationMessageRole {
+  USER
+  ASSISTANT
+  SYSTEM
+}
+
+enum AgentRunStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+model Conversation {
+  id          String              @id @default(cuid())
+  title       String              @default("New conversation")
+  pinned      Boolean             @default(false)
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+  messages    Message[]
+  runs        AgentRun[]
+
+  @@index([updatedAt])
+}
+
+model Message {
+  id             String                  @id @default(cuid())
+  conversationId String
+  role           ConversationMessageRole
+  content        String                  @db.Text
+  modelName      String?
+  createdAt      DateTime                @default(now())
+  conversation   Conversation            @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  run            AgentRun?
+
+  @@index([conversationId, createdAt])
+}
+
+model AgentRun {
+  id             String        @id @default(cuid())
+  conversationId String
+  userMessageId  String        @unique
+  status         AgentRunStatus @default(QUEUED)
+  modelName      String?
+  error          String?
+  cancelRequested Boolean      @default(false)
+  startedAt      DateTime?
+  completedAt    DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  conversation   Conversation  @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  userMessage    Message       @relation(fields: [userMessageId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@index([conversationId, createdAt])
+}

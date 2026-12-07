@@ -1,0 +1,23 @@
+{
+  "name": "@fuse/worker",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "dependencies": {
+    "@fuse/observability": "workspace:*",
+    "@fuse/database": "workspace:*",
+    "@fuse/ollama": "workspace:*",
+    "@fuse/config": "workspace:*",
+    "@prisma/client": "6.19.3",
+    "dotenv-cli": "11.0.0"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15",
+    "typescript": "^5.7.0"
+  },
+  "scripts": {
+    "dev": "dotenv -e ../../.env -- tsx watch src/index.ts",
+    "start": "dotenv -e ../../.env -- tsx src/index.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  }
+}

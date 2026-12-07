@@ -6,6 +6,7 @@ export type {
   InspectModelResult,
   OllamaClientOptions
 } from "./client";
+export type { ChatMessage } from "./client";
 export {
   INVALID_RESPONSE_MESSAGE,
   OllamaTagSchema,
