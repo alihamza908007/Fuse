@@ -1,0 +1,160 @@
+"use client";
+
+import { FormEvent, KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
+
+type Conversation = { id: string; title: string; updatedAt: string; _count?: { messages: number } };
+type Message = { id: string; role: "USER" | "ASSISTANT" | "SYSTEM"; content: string; createdAt: string; modelName?: string | null };
+type RunState = { id: string; status: "queued" | "running" | "completed" | "failed" | "cancelled"; error?: string | null; messages: Message[] };
+
+export default function ChatWorkspace() {
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [runId, setRunId] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
+  const bottomRef = useRef<HTMLDivElement>(null);
+
+  const refreshConversations = useCallback(async () => {
+    const response = await fetch("/api/v1/conversations", { cache: "no-store" });
+    if (response.ok) setConversations(await response.json());
+  }, []);
+
+  const openConversation = useCallback(async (id: string) => {
+    const response = await fetch(`/api/v1/conversations/${id}`, { cache: "no-store" });
+    if (!response.ok) return;
+    const data = await response.json();
+    setConversationId(id);
+    setMessages(data.messages);
+    setNotice("");
+  }, []);
+
+  useEffect(() => { void refreshConversations(); }, [refreshConversations]);
+  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, busy]);
+
+  useEffect(() => {
+    if (!runId) return;
+    const events = new EventSource(`/api/v1/runs/${runId}/events`);
+    events.addEventListener("update", (event) => {
+      const state = JSON.parse((event as MessageEvent<string>).data) as RunState;
+      setMessages(state.messages);
+      if (["completed", "failed", "cancelled"].includes(state.status)) {
+        setBusy(false);
+        setRunId(null);
+        setNotice(state.error ?? (state.status === "failed" ? "The run failed." : ""));
+        events.close();
+        void refreshConversations();
+      }
+    });
+    events.addEventListener("error", () => {
+      events.close();
+      setBusy(false);
+      setRunId(null);
+      setNotice("The live run connection was interrupted. Your conversation remains saved.");
+    });
+    return () => events.close();
+  }, [runId, refreshConversations]);
+
+  async function createConversation() {
+    const response = await fetch("/api/v1/conversations", { method: "POST" });
+    if (!response.ok) { setNotice("Could not create a conversation."); return; }
+    const conversation = await response.json() as Conversation;
+    await refreshConversations();
+    setConversationId(conversation.id);
+    setMessages([]);
+    setNotice("");
+  }
+
+  async function sendMessage(event?: FormEvent) {
+    event?.preventDefault();
+    const content = draft.trim();
+    if (!content || busy) return;
+    let target = conversationId;
+    if (!target) {
+      const created = await fetch("/api/v1/conversations", { method: "POST" });
+      if (!created.ok) { setNotice("Could not create a conversation."); return; }
+      const conversation = await created.json() as Conversation;
+      target = conversation.id;
+      setConversationId(target);
+    }
+    setDraft("");
+    setNotice("");
+    setBusy(true);
+    const response = await fetch(`/api/v1/conversations/${target}/messages`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content })
+    });
+    if (!response.ok) {
+      setBusy(false);
+      setNotice((await response.json().catch(() => null))?.error ?? "Could not send this message.");
+      setDraft(content);
+      return;
+    }
+    const result = await response.json() as { userMessage: Message; run: { id: string } };
+    setMessages((current) => [...current, result.userMessage]);
+    setRunId(result.run.id);
+    await refreshConversations();
+  }
+
+  async function stopRun() {
+    if (!runId) return;
+    await fetch(`/api/v1/runs/${runId}`, { method: "DELETE" });
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void sendMessage(); }
+  }
+
+  return (
+    <main className="workspace">
+      <aside className="sidebar">
+        <div className="brand"><span className="brand-mark">F</span><span>FUSE</span></div>
+        <button className="new-chat" onClick={() => void createConversation()}><span>＋</span> New conversation</button>
+        <p className="sidebar-label">RECENT</p>
+        <nav className="conversation-list" aria-label="Conversations">
+          {conversations.map((conversation) => (
+            <button key={conversation.id} className={`conversation-link ${conversation.id === conversationId ? "selected" : ""}`} onClick={() => void openConversation(conversation.id)}>
+              <span className="conversation-icon">◌</span><span className="conversation-title">{conversation.title}</span>
+            </button>
+          ))}
+          {conversations.length === 0 && <p className="empty-sidebar">Your conversations will appear here.</p>}
+        </nav>
+        <a className="setup-link" href="/setup"><span>⚙</span> Setup</a>
+      </aside>
+
+      <section className="chat-panel">
+        <header className="chat-header">
+          <div><div className="eyebrow">PERSONAL WORKSPACE</div><h1>{conversationId ? conversations.find((item) => item.id === conversationId)?.title ?? "Conversation" : "A little more continuity."}</h1></div>
+          <div className="local-badge"><span /> Local · Ollama</div>
+        </header>
+        <div className="message-scroll" aria-live="polite">
+          {messages.length === 0 ? (
+            <div className="welcome">
+              <div className="welcome-orb">✳</div>
+              <p className="eyebrow">YOUR LOCAL AI WORKSPACE</p>
+              <h2>What are we working on?</h2>
+              <p>FUSE keeps your conversations and working context on this machine.</p>
+              <div className="prompt-hints"><button onClick={() => setDraft("Help me think through a project I'm working on.")}>Think through a project <span>↗</span></button><button onClick={() => setDraft("Help me organize my next steps.")}>Organize next steps <span>↗</span></button></div>
+            </div>
+          ) : (
+            <div className="thread">
+              {messages.filter((message) => message.role !== "SYSTEM").map((message) => (
+                <article key={message.id} className={`message message-${message.role.toLowerCase()}`}>
+                  <div className="avatar">{message.role === "USER" ? "B" : "F"}</div>
+                  <div className="message-body"><div className="message-author">{message.role === "USER" ? "You" : "FUSE"}</div><div className="message-content">{message.content}</div></div>
+                </article>
+              ))}
+              {busy && <div className="thinking"><span className="thinking-dots"><i /><i /><i /></span> FUSE is thinking</div>}
+              <div ref={bottomRef} />
+            </div>
+          )}
+        </div>
+        {notice && <p className="notice" role="alert">{notice}</p>}
+        <form className="composer-wrap" onSubmit={sendMessage}>
+          <div className="composer"><textarea aria-label="Message FUSE" placeholder="Message FUSE…" value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleKeyDown} rows={1} disabled={busy} /><div className="composer-bottom"><span>Enter to send · Shift + Enter for a new line</span>{busy ? <button type="button" className="stop-button" onClick={() => void stopRun()}>Stop</button> : <button aria-label="Send message" className="send-button" type="submit" disabled={!draft.trim()}>↑</button>}</div></div>
+          <p className="privacy-note">Your prompts stay on this device and are sent only to your local Ollama instance.</p>
+        </form>
+      </section>
+    </main>
+  );
+}
