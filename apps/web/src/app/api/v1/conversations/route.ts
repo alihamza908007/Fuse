@@ -1,4 +1,5 @@
 import { db } from "@fuse/database";
+import { isSameOriginMutation } from "../../../../lib/local-origin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,7 +12,8 @@ export async function GET() {
   return Response.json(conversations);
 }
 
-export async function POST() {
+export async function POST(request: Request) {
+  if (!isSameOriginMutation(request)) return Response.json({ error: "Cross-origin request denied." }, { status: 403 });
   const conversation = await db.conversation.create({ data: {} });
   return Response.json(conversation, { status: 201 });
 }

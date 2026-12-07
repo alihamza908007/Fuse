@@ -1,6 +1,7 @@
 "use client";
 
-import { FormEvent, KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { FormEvent, KeyboardEvent } from "react";
 
 type Conversation = { id: string; title: string; updatedAt: string; _count?: { messages: number } };
 type Message = { id: string; role: "USER" | "ASSISTANT" | "SYSTEM"; content: string; createdAt: string; modelName?: string | null };
@@ -8,6 +9,8 @@ type RunState = { id: string; status: "queued" | "running" | "completed" | "fail
 
 export default function ChatWorkspace() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [searchResults, setSearchResults] = useState<Conversation[]>([]);
+  const [search, setSearch] = useState("");
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
@@ -31,6 +34,20 @@ export default function ChatWorkspace() {
   }, []);
 
   useEffect(() => { void refreshConversations(); }, [refreshConversations]);
+  useEffect(() => {
+    const query = search.trim();
+    if (!query) { setSearchResults([]); return; }
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const response = await fetch(`/api/v1/conversations/search?q=${encodeURIComponent(query)}`, { cache: "no-store", signal: controller.signal });
+        if (response.ok) setSearchResults(await response.json());
+      } catch {
+        if (!controller.signal.aborted) setSearchResults([]);
+      }
+    }, 250);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [search]);
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, busy]);
 
   useEffect(() => {
@@ -111,13 +128,14 @@ export default function ChatWorkspace() {
         <div className="brand"><span className="brand-mark">F</span><span>FUSE</span></div>
         <button className="new-chat" onClick={() => void createConversation()}><span>＋</span> New conversation</button>
         <p className="sidebar-label">RECENT</p>
+        <input className="conversation-search" aria-label="Search conversations" placeholder="Search conversations…" value={search} onChange={(event) => setSearch(event.target.value)} />
         <nav className="conversation-list" aria-label="Conversations">
-          {conversations.map((conversation) => (
+          {(search.trim() ? searchResults : conversations).map((conversation) => (
             <button key={conversation.id} className={`conversation-link ${conversation.id === conversationId ? "selected" : ""}`} onClick={() => void openConversation(conversation.id)}>
               <span className="conversation-icon">◌</span><span className="conversation-title">{conversation.title}</span>
             </button>
           ))}
-          {conversations.length === 0 && <p className="empty-sidebar">Your conversations will appear here.</p>}
+          {(search.trim() ? searchResults : conversations).length === 0 && <p className="empty-sidebar">{search.trim() ? "No matching conversations." : "Your conversations will appear here."}</p>}
         </nav>
         <a className="setup-link" href="/setup"><span>⚙</span> Setup</a>
       </aside>

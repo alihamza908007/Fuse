@@ -1,11 +1,13 @@
 import { z } from "zod";
 import { db } from "@fuse/database";
+import { isSameOriginMutation } from "../../../../../../lib/local-origin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const MessageInput = z.object({ content: z.string().trim().min(1).max(20_000) });
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  if (!isSameOriginMutation(request)) return Response.json({ error: "Cross-origin request denied." }, { status: 403 });
   const { id } = await params;
   const body = MessageInput.safeParse(await request.json().catch(() => null));
   if (!body.success) return Response.json({ error: "Message must contain between 1 and 20,000 characters." }, { status: 422 });

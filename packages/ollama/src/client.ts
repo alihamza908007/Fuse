@@ -161,6 +161,9 @@ export class OllamaClient {
         }
         lastError = new Error(`Ollama returned status ${response.status}.`);
       } catch (error) {
+        if (init?.signal?.aborted) {
+          throw new Error("Ollama request cancelled.");
+        }
         if (error instanceof Error && /^Ollama returned status [45]\d\d\.$/.test(error.message)) {
           // Non-retryable client errors (4xx) must fail immediately; 5xx may retry.
           if (/^Ollama returned status 4\d\d\.$/.test(error.message)) {

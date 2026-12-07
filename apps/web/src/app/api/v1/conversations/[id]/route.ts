@@ -1,4 +1,5 @@
 import { db } from "@fuse/database";
+import { isSameOriginMutation } from "../../../../../lib/local-origin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,7 +14,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   return Response.json(conversation);
 }
 
-export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  if (!isSameOriginMutation(request)) return Response.json({ error: "Cross-origin request denied." }, { status: 403 });
   const { id } = await params;
   await db.conversation.deleteMany({ where: { id } });
   return Response.json({ ok: true });

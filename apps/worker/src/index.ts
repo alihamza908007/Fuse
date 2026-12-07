@@ -51,7 +51,17 @@ async function executeRun(runId: string): Promise<void> {
   messages.push(...run.conversation.messages.map((message) => ({
     role: message.role.toLowerCase() as ChatMessage["role"], content: message.content
   })));
-  const answer = await ollama.chat(modelName, messages);
+  const controller = new AbortController();
+  const cancellationPoll = setInterval(async () => {
+    const current = await db.agentRun.findUnique({ where: { id: runId }, select: { cancelRequested: true } }).catch(() => null);
+    if (current?.cancelRequested) controller.abort();
+  }, 500);
+  let answer: Awaited<ReturnType<typeof ollama.chat>>;
+  try {
+    answer = await ollama.chat(modelName, messages, controller.signal);
+  } finally {
+    clearInterval(cancellationPoll);
+  }
   const latest = await db.agentRun.findUnique({ where: { id: runId }, select: { cancelRequested: true } });
   if (latest?.cancelRequested) {
     await db.agentRun.update({ where: { id: runId }, data: { status: "CANCELLED", completedAt: new Date() } });
@@ -72,6 +82,11 @@ async function pollOnce(): Promise<void> {
   try {
     await executeRun(candidate.id);
   } catch (error) {
+    const current = await db.agentRun.findUnique({ where: { id: candidate.id }, select: { cancelRequested: true } }).catch(() => null);
+    if (current?.cancelRequested) {
+      await db.agentRun.update({ where: { id: candidate.id }, data: { status: "CANCELLED", completedAt: new Date() } });
+      return;
+    }
     const message = error instanceof Error ? error.message : "The agent run failed.";
     logger.error("Agent run failed", { runId: candidate.id, message });
     await db.agentRun.update({ where: { id: candidate.id }, data: { status: "FAILED", error: message.slice(0, 500), completedAt: new Date() } });
@@ -81,15 +96,22 @@ async function pollOnce(): Promise<void> {
 async function main(): Promise<void> {
   logger.info(`Worker starting (id=${workerId})`);
   await db.$connect();
+  const heartbeat = () => db.workerHeartbeat.upsert({
+    where: { workerId },
+    update: { lastSeenAt: new Date(), version: "0.1.0" },
+    create: { workerId, lastSeenAt: new Date(), version: "0.1.0" }
+  }).catch((error) => logger.error("Worker heartbeat failed", { message: error instanceof Error ? error.message : "Unknown error" }));
+  await heartbeat();
+  const heartbeatTimer = setInterval(() => { void heartbeat(); }, 5_000);
   while (!shuttingDown) {
     try {
-      await db.workerHeartbeat.upsert({ where: { workerId }, update: { lastSeenAt: new Date(), version: "0.1.0" }, create: { workerId, lastSeenAt: new Date(), version: "0.1.0" } });
       await pollOnce();
     } catch (error) {
       logger.error("Worker poll failed", { message: error instanceof Error ? error.message : "Unknown error" });
     }
     await new Promise((resolve) => setTimeout(resolve, 1_000));
   }
+  clearInterval(heartbeatTimer);
   await db.$disconnect();
   logger.info("Worker stopped");
 }
