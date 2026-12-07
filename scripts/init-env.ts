@@ -64,8 +64,8 @@ async function isPortFree(port: number): Promise<boolean> {
     socket.once("connect", () => {
       finish(false);
     });
-    socket.once("error", () => {
-      finish(true);
+    socket.once("error", (error: Error) => {
+      finish((error as NodeJS.ErrnoException).code === "ECONNREFUSED");
     });
     socket.once("timeout", () => {
       finish(false);
