@@ -1523,6 +1523,7 @@ git commit -m "feat: add health and setup apis"
 ### Task 10: Setup and Command Center UI with real data
 
 **Files:**
+- Modify: `apps/web/src/app/page.tsx` (render the real command center)
 - Create: `apps/web/src/app/setup/page.tsx`
 - Create: `apps/web/src/components/setup-checklist.tsx`, `model-role-form.tsx`, `command-center.tsx`
 - Create: `apps/web/src/lib/api-client.ts`
@@ -1563,6 +1564,9 @@ test("shows offline state and a real setup checklist", async ({ page }) => {
       contentType: "application/json",
       body: JSON.stringify({ error: { code: "OLLAMA_OFFLINE", message: "Ollama is not reachable." } })
     })
+  );
+  await page.route("**/api/v1/models/roles", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify([]) })
   );
 
   await page.goto("/setup");
