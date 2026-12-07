@@ -1,0 +1,36 @@
+{
+  "name": "fuse",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@10.28.1",
+  "engines": { "node": "^22.12.0 || ^24.0.0 || >=26.0.0" },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @fuse/web --filter @fuse/worker dev",
+    "dev:web": "pnpm --filter @fuse/web dev",
+    "dev:worker": "pnpm --filter @fuse/worker dev",
+    "build": "pnpm --filter @fuse/web build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "test:integration": "vitest run -c vitest.integration.config.ts",
+    "test:e2e": "playwright test",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "db:up": "docker compose --env-file .env -f infra/compose.yaml up -d --wait",
+    "db:down": "docker compose --env-file .env -f infra/compose.yaml down",
+    "db:migrate": "pnpm --filter @fuse/database migrate:dev",
+    "db:migrate:create": "pnpm --filter @fuse/database migrate:create",
+    "db:deploy": "pnpm --filter @fuse/database migrate:deploy"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.1",
+    "@playwright/test": "1.65.2",
+    "@types/node": "^22.19.1",
+    "dotenv-cli": "^11.0.0",
+    "eslint": "^9.39.1",
+    "prettier": "^3.6.2",
+    "tsx": "^4.23.15",
+    "typescript": "5.9.3",
+    "typescript-eslint": "^8.48.1",
+    "vitest": "5.1.2"
+  }
+}
