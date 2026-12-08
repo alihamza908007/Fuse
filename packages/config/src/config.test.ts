@@ -17,6 +17,17 @@ describe("loadEnv", () => {
   it("rejects a missing DATABASE_URL", () => {
     expect(() => loadEnv({})).toThrow(/DATABASE_URL/);
   });
+
+  it("defaults artifact retention to 30 days and approval TTL to 24 hours", () => {
+    const env = loadEnv({ DATABASE_URL: "postgresql://fuse:secret@127.0.0.1:55432/fuse" });
+    expect(env.FUSE_ARTIFACT_RETENTION_DAYS).toBe(30);
+    expect(env.FUSE_APPROVAL_TTL_HOURS).toBe(24);
+  });
+
+  it("rejects negative retention and zero TTL", () => {
+    expect(() => loadEnv({ DATABASE_URL: "x", FUSE_ARTIFACT_RETENTION_DAYS: "-1" })).toThrow(/FUSE_ARTIFACT_RETENTION_DAYS/);
+    expect(() => loadEnv({ DATABASE_URL: "x", FUSE_APPROVAL_TTL_HOURS: "0" })).toThrow(/FUSE_APPROVAL_TTL_HOURS/);
+  });
 });
 
 describe("resolveInsideRoot", () => {

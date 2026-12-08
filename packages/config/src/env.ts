@@ -11,6 +11,8 @@ export const EnvSchema = z.object({
   FUSE_DB_PORT: z.coerce.number().int().min(1).max(65535).default(55432),
   FUSE_WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(8).default(2),
   FUSE_MAX_AGENT_STEPS: z.coerce.number().int().min(1).max(32).default(8),
+  FUSE_ARTIFACT_RETENTION_DAYS: z.coerce.number().int().min(0).max(3650).default(30),
+  FUSE_APPROVAL_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(24),
   FUSE_CONTEXT_TOKEN_BUDGET: z.coerce.number().int().min(2_000).max(32_000).default(8_000),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace"]).default("info"),
   NODE_ENV: z.enum(["development", "test", "production"]).default("development")

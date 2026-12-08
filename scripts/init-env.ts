@@ -42,6 +42,8 @@ export function renderEnv(input: RenderEnvInput): string {
     "OLLAMA_BASE_URL=http://127.0.0.1:11434",
     "FUSE_WEB_PORT=3210",
     "FUSE_WORKER_CONCURRENCY=2",
+    "FUSE_ARTIFACT_RETENTION_DAYS=30",
+    "FUSE_APPROVAL_TTL_HOURS=24",
     "LOG_LEVEL=info"
   ];
   return `${lines.join("\n")}\n`;
