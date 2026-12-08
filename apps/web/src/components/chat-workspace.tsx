@@ -17,6 +17,8 @@ export default function ChatWorkspace() {
   const [busy, setBusy] = useState(false);
   const [runId, setRunId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
+  const [streamText, setStreamText] = useState("");
+  const [activity, setActivity] = useState("");
   const [ollamaOnline, setOllamaOnline] = useState<boolean | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
@@ -52,7 +54,7 @@ export default function ChatWorkspace() {
     }, 250);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [search]);
-  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, busy]);
+  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, streamText, busy]);
 
   useEffect(() => {
     if (!runId) return;
@@ -63,15 +65,35 @@ export default function ChatWorkspace() {
       if (["completed", "failed", "cancelled"].includes(state.status)) {
         setBusy(false);
         setRunId(null);
+        setStreamText("");
+        setActivity("");
         setNotice(state.error ?? (state.status === "failed" ? "The run failed." : ""));
         events.close();
         void refreshConversations();
       }
     });
+    events.addEventListener("message.delta", (event) => {
+      const data = JSON.parse((event as MessageEvent<string>).data) as { content?: string };
+      if (data.content) setStreamText((current) => current + data.content);
+    });
+    events.addEventListener("tool.started", (event) => {
+      const data = JSON.parse((event as MessageEvent<string>).data) as { name?: string };
+      if (data.name) setActivity(`Using ${data.name.replace(/_/g, " ")}…`);
+    });
+    events.addEventListener("tool.result", (event) => {
+      const data = JSON.parse((event as MessageEvent<string>).data) as { summary?: string };
+      if (data.summary) setActivity(data.summary);
+    });
+    events.addEventListener("plan.created", (event) => {
+      const data = JSON.parse((event as MessageEvent<string>).data) as { goal?: string };
+      if (data.goal) setActivity(`Planning: ${data.goal}`);
+    });
     events.addEventListener("error", () => {
       events.close();
       setBusy(false);
       setRunId(null);
+      setStreamText("");
+      setActivity("");
       setNotice("The live run connection was interrupted. Your conversation remains saved.");
     });
     return () => events.close();
@@ -102,6 +124,8 @@ export default function ChatWorkspace() {
     setDraft("");
     setNotice("");
     setBusy(true);
+    setStreamText("");
+    setActivity("");
     const response = await fetch(`/api/v1/conversations/${target}/messages`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content })
     });
@@ -166,7 +190,13 @@ export default function ChatWorkspace() {
                   <div className="message-body"><div className="message-author">{message.role === "USER" ? "You" : "FUSE"}</div><div className="message-content">{message.content}</div></div>
                 </article>
               ))}
-              {busy && <div className="thinking"><span className="thinking-dots"><i /><i /><i /></span> FUSE is thinking</div>}
+              {streamText && (
+                <article className="message message-assistant">
+                  <div className="avatar">F</div>
+                  <div className="message-body"><div className="message-author">FUSE</div><div className="message-content">{streamText}</div></div>
+                </article>
+              )}
+              {busy && <div className="thinking"><span className="thinking-dots"><i /><i /><i /></span> {activity || (streamText ? "Responding" : "FUSE is thinking")}</div>}
               <div ref={bottomRef} />
             </div>
           )}

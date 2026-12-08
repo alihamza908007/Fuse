@@ -3,6 +3,8 @@ import { db } from "@fuse/database";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const TERMINAL = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
+
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const encoder = new TextEncoder();
@@ -11,6 +13,11 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     start(controller) {
       let closed = false;
       let emitting = false;
+      let lastSequence = 0;
+      let snapshotSent = false;
+      const send = (chunk: string) => {
+        if (!closed) controller.enqueue(encoder.encode(chunk));
+      };
       const finish = () => {
         if (closed) return;
         closed = true;
@@ -22,19 +29,49 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
         if (closed || emitting) return;
         emitting = true;
         try {
-          const run = await db.agentRun.findUnique({ where: { id }, include: { conversation: { include: { messages: { orderBy: { createdAt: "asc" } } } } } });
+          for (let batch = 0; batch < 25; batch += 1) {
+            const events = await db.agentRunEvent.findMany({
+              where: { runId: id, sequence: { gt: lastSequence } },
+              orderBy: { sequence: "asc" },
+              take: 200
+            });
+            if (closed) return;
+            for (const event of events) {
+              lastSequence = event.sequence;
+              send(`event: ${event.type}\ndata: ${JSON.stringify(event.data)}\n\n`);
+            }
+            if (events.length < 200) break;
+          }
+
+          const run = await db.agentRun.findUnique({
+            where: { id },
+            select: {
+              status: true,
+              error: true,
+              conversation: { select: { messages: { orderBy: { createdAt: "asc" } } } }
+            }
+          });
           if (closed) return;
           if (!run) {
-            controller.enqueue(encoder.encode(`event: error\ndata: ${JSON.stringify({ error: "Run not found." })}\n\n`));
+            send(`event: error\ndata: ${JSON.stringify({ error: "Run not found." })}\n\n`);
             finish();
             return;
           }
-          const state = { id: run.id, status: run.status.toLowerCase(), error: run.error, messages: run.conversation.messages };
-          controller.enqueue(encoder.encode(`event: update\ndata: ${JSON.stringify(state)}\n\n`));
-          if (["COMPLETED", "FAILED", "CANCELLED"].includes(run.status)) finish();
+          const terminal = TERMINAL.has(run.status);
+          if (!snapshotSent || terminal) {
+            snapshotSent = true;
+            const state = {
+              id,
+              status: run.status.toLowerCase(),
+              error: run.error,
+              messages: run.conversation.messages
+            };
+            send(`event: update\ndata: ${JSON.stringify(state)}\n\n`);
+          }
+          if (terminal) finish();
         } catch {
           if (!closed) {
-            controller.enqueue(encoder.encode(`event: error\ndata: ${JSON.stringify({ error: "Unable to read run status." })}\n\n`));
+            send(`event: error\ndata: ${JSON.stringify({ error: "Unable to read run status." })}\n\n`);
             finish();
           }
         } finally {

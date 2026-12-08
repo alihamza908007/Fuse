@@ -1,0 +1,146 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@fuse/config", () => ({
+  loadEnv: () => ({
+    FUSE_MEMORY_DIR: "/tmp/fuse-memory",
+    FUSE_CONTEXT_TOKEN_BUDGET: 8000,
+    FUSE_MAX_AGENT_STEPS: 4
+  }),
+  resolveInsideRoot: vi.fn()
+}));
+
+vi.mock("@fuse/memory", () => ({
+  readMemoryFile: vi.fn().mockRejectedValue(Object.assign(new Error("missing"), { code: "ENOENT" })),
+  parseMemoryMarkdown: vi.fn(),
+  searchMemory: vi.fn().mockResolvedValue([]),
+  createMemoryProposal: vi.fn()
+}));
+
+vi.mock("@fuse/database", () => ({
+  db: {
+    modelRole: { findUnique: vi.fn().mockResolvedValue(null) },
+    conversationSummary: { findMany: vi.fn().mockResolvedValue([]) },
+    approvedRoot: { findMany: vi.fn().mockResolvedValue([]) },
+    auditEvent: { create: vi.fn().mockResolvedValue({}) }
+  }
+}));
+
+import { db } from "@fuse/database";
+import { searchMemory } from "@fuse/memory";
+import type { OllamaClient } from "@fuse/ollama";
+import { runAgentTurn, type AgentEventWriter, type AgentTurnInput } from "./runtime";
+
+type CapturedEvent = { type: string; data: Record<string, unknown> };
+
+function fakeClient(overrides: Partial<Record<keyof OllamaClient, unknown>> = {}): OllamaClient {
+  return {
+    chat: vi.fn(),
+    chatStream: vi.fn(),
+    listModels: vi.fn().mockResolvedValue([]),
+    inspectModel: vi.fn(),
+    checkConnection: vi.fn(),
+    ...overrides
+  } as unknown as OllamaClient;
+}
+
+function input(client: OllamaClient, overrides: Partial<AgentTurnInput> = {}): AgentTurnInput {
+  return {
+    runId: "run-1",
+    conversationId: "conv-1",
+    modelName: "llama-test",
+    toolsEnabled: false,
+    userMessage: "hi",
+    history: [{ id: "m1", role: "USER", content: "hi", createdAt: new Date() }],
+    client,
+    signal: new AbortController().signal,
+    onEvent: (async () => undefined) as AgentEventWriter,
+    ...overrides
+  };
+}
+
+beforeEach(() => {
+  vi.mocked(db.approvedRoot.findMany).mockResolvedValue([]);
+  vi.mocked(db.conversationSummary.findMany).mockResolvedValue([]);
+  vi.mocked(searchMemory).mockResolvedValue([]);
+});
+
+describe("runAgentTurn", () => {
+  it("streams assistant output and returns token usage", async () => {
+    const events: CapturedEvent[] = [];
+    const client = fakeClient({
+      chatStream: vi.fn(async (options: { onDelta: (delta: string) => void }) => {
+        options.onDelta("Hello ");
+        options.onDelta("there");
+        return { content: "Hello there", promptTokens: 12, completionTokens: 4, toolCalls: [] };
+      })
+    });
+
+    const result = await runAgentTurn(
+      input(client, { onEvent: async (type, data) => { events.push({ type, data }); } })
+    );
+
+    expect(result.content).toBe("Hello there");
+    expect(result.promptTokens).toBeGreaterThanOrEqual(12);
+    expect(result.completionTokens).toBe(4);
+    expect(result.toolCalls).toBe(0);
+    expect(events.some((event) => event.type === "context.built")).toBe(true);
+    const streamed = events
+      .filter((event) => event.type === "message.delta")
+      .map((event) => event.data.content)
+      .join("");
+    expect(streamed).toBe("Hello there");
+  });
+
+  it("executes a native tool call before answering", async () => {
+    const events: CapturedEvent[] = [];
+    const chatStream = vi
+      .fn()
+      .mockResolvedValueOnce({
+        content: "",
+        promptTokens: 5,
+        completionTokens: 2,
+        toolCalls: [{ function: { name: "list_models", arguments: {} } }]
+      })
+      .mockResolvedValueOnce({
+        content: "You have no models installed.",
+        promptTokens: 6,
+        completionTokens: 3,
+        toolCalls: []
+      });
+    const client = fakeClient({ chatStream });
+
+    const result = await runAgentTurn(
+      input(client, {
+        toolsEnabled: true,
+        onEvent: async (type, data) => { events.push({ type, data }); }
+      })
+    );
+
+    expect(result.toolCalls).toBe(1);
+    expect(result.content).toBe("You have no models installed.");
+    expect(chatStream).toHaveBeenCalledTimes(2);
+    expect(events.some((event) => event.type === "tool.started")).toBe(true);
+    expect(events.some((event) => event.type === "tool.result")).toBe(true);
+    const secondCall = chatStream.mock.calls[1]?.[0] as { messages: Array<{ role: string; tool_name?: string }> };
+    expect(secondCall.messages.some((message) => message.role === "tool" && message.tool_name === "list_models")).toBe(true);
+  });
+
+  it("surfaces retrieved memory citations", async () => {
+    vi.mocked(searchMemory).mockResolvedValueOnce([
+      { path: "memory/daily/2026-12-07.md", startLine: 1, endLine: 3, headingPath: ["Daily"], content: "User prefers Markdown.", score: 0.9 }
+    ]);
+    const client = fakeClient({
+      chatStream: vi.fn().mockResolvedValue({
+        content: "Noted.",
+        promptTokens: 3,
+        completionTokens: 1,
+        toolCalls: []
+      })
+    });
+
+    const result = await runAgentTurn(input(client));
+
+    expect(result.citations).toHaveLength(1);
+    expect(result.citations[0]?.path).toBe("memory/daily/2026-12-07.md");
+  });
+});

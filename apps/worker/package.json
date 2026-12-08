@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "dependencies": {
+    "@fuse/agent": "workspace:*",
     "@fuse/observability": "workspace:*",
     "@fuse/database": "workspace:*",
     "@fuse/ollama": "workspace:*",
