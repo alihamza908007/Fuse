@@ -1,6 +1,6 @@
 # FUSE Phase 2 — Conversation and Agent Vertical Slice
 
-**Status:** Implemented; automated verification passing, live model-run smoke test pending a primary model assignment  
+**Status:** Implemented; automated and live smoke verification passing  
 **Started:** 2026-12-07  
 **Baseline:** Phase 0 implementation is verified, with workspace initialization awaiting user approval. Phase 1 memory core is implemented and verified; its first live index awaits embedding-role assignment.
 
@@ -48,7 +48,7 @@ From `docs/superpowers/specs/2026-12-07-fuse-design.md`:
 
 ### Remaining follow-ups
 
-- Live end-to-end run against a user-assigned primary Ollama model in Setup (no model role is currently assigned in the local database).
+- Assign an embedding model role in Setup to enable retrieval during turns (turns currently report `retrieval.unavailable`).
 - Optional richer code highlighting and per-tool activity UI.
 
 ## Verification
@@ -57,7 +57,8 @@ Foundation and memory-core verification are recorded in [`docs/phase-reports/pha
 
 ## Known implementation limits
 
-- The agent runtime, tool loop, streaming, recovery and regeneration are implemented; a live run still requires assigning a primary model in Setup.
+- The agent runtime, tool loop, streaming, recovery and regeneration are implemented and were smoke-tested end to end with a temporary local model role.
 - Tool use is enabled only when the selected primary model reports the `tools` capability; otherwise the same model answers in chat-only mode.
 - Conversation regeneration keeps prior branches in the database but hides superseded messages from the UI and from agent history.
+- Memory retrieval during turns requires an embedding role; until assigned, turns continue with core memory and conversation history.
 - Memory proposals remain review-only; the agent never writes canonical memory files directly.
