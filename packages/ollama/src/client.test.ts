@@ -51,4 +51,31 @@ describe("OllamaClient", () => {
     const client = new OllamaClient({ baseUrl: "http://127.0.0.1:11434", fetchImpl });
     await expect(client.listModels()).rejects.toThrow(/invalid response/i);
   });
+
+  it("streams assistant deltas and returns final usage and native tool calls", async () => {
+    const payload = [
+      JSON.stringify({ message: { role: "assistant", content: "Need " }, done: false }),
+      JSON.stringify({ message: { role: "assistant", content: "memory." }, done: false }),
+      JSON.stringify({ message: { role: "assistant", content: "", tool_calls: [{ function: { name: "search_memory", arguments: { query: "project status" } } }] }, prompt_eval_count: 80, eval_count: 12, done: true })
+    ].join("\n") + "\n";
+    const bytes = new TextEncoder().encode(payload);
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(bytes.slice(0, 17)); controller.enqueue(bytes.slice(17, 93)); controller.enqueue(bytes.slice(93)); controller.close(); }
+    });
+    const fetchImpl = vi.fn().mockResolvedValue(new Response(stream, { status: 200 }));
+    const client = new OllamaClient({ baseUrl: "http://127.0.0.1:11434", fetchImpl });
+    const deltas: string[] = [];
+    const result = await client.chatStream({
+      model: "local-model",
+      messages: [{ role: "user", content: "Find context" }],
+      onDelta: (delta) => deltas.push(delta)
+    });
+    expect(deltas.join("")).toBe("Need memory.");
+    expect(result.content).toBe("Need memory.");
+    expect(result.promptTokens).toBe(80);
+    expect(result.completionTokens).toBe(12);
+    expect(result.toolCalls[0]?.function).toEqual({ name: "search_memory", arguments: { query: "project status" } });
+    const request = JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body));
+    expect(request.stream).toBe(true);
+  });
 });

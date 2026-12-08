@@ -6,7 +6,7 @@ export type {
   InspectModelResult,
   OllamaClientOptions
 } from "./client";
-export type { ChatMessage } from "./client";
+export type { ChatMessage, ChatResult, ChatToolCall, OllamaToolDefinition } from "./client";
 export type { EmbeddingResult } from "./client";
 export {
   INVALID_RESPONSE_MESSAGE,

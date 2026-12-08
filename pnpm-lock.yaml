@@ -140,9 +140,18 @@ importers:
       '@fuse/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@fuse/database':
+        specifier: workspace:*
+        version: link:../database
+      '@fuse/memory':
+        specifier: workspace:*
+        version: link:../memory
       '@fuse/observability':
         specifier: workspace:*
         version: link:../observability
+      '@fuse/ollama':
+        specifier: workspace:*
+        version: link:../ollama
       uuid:
         specifier: ^10.0.0
         version: 10.0.0

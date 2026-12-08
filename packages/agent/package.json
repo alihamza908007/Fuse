@@ -11,6 +11,9 @@
     "@fuse/config": "workspace:*",
     "@fuse/observability": "workspace:*",
     "@fuse/contracts": "workspace:*",
+    "@fuse/database": "workspace:*",
+    "@fuse/memory": "workspace:*",
+    "@fuse/ollama": "workspace:*",
     "zod": "^4.6.7",
     "uuid": "^10.0.0"
   },

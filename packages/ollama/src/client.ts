@@ -41,8 +41,28 @@ export interface InspectModelResult {
 }
 
 export interface ChatMessage {
-  role: "system" | "user" | "assistant";
+  role: "system" | "user" | "assistant" | "tool";
   content: string;
+  tool_calls?: ChatToolCall[];
+  tool_name?: string;
+}
+
+export interface ChatToolCall {
+  id?: string;
+  type?: "function";
+  function: { name: string; arguments: Record<string, unknown> | string };
+}
+
+export interface OllamaToolDefinition {
+  type: "function";
+  function: { name: string; description: string; parameters: Record<string, unknown> };
+}
+
+export interface ChatResult {
+  content: string;
+  promptTokens: number | null;
+  completionTokens: number | null;
+  toolCalls: ChatToolCall[];
 }
 
 export interface EmbeddingResult {
@@ -123,10 +143,10 @@ export class OllamaClient {
     return { name, capabilities: show.capabilities, contextLength: show.contextLength };
   }
 
-  async chat(model: string, messages: ChatMessage[], signal?: AbortSignal): Promise<{ content: string; promptTokens: number | null; completionTokens: number | null }> {
+  async chat(model: string, messages: ChatMessage[], signal?: AbortSignal, options: { format?: "json" } = {}): Promise<ChatResult> {
     const response = await this.fetchWithRetry("/api/chat", {
       method: "POST",
-      body: JSON.stringify({ model, messages, stream: false }),
+      body: JSON.stringify({ model, messages, stream: false, ...(options.format ? { format: options.format } : {}) }),
       signal
     });
     const text = await response.text();
@@ -137,13 +157,73 @@ export class OllamaClient {
       throw new Error("Ollama returned an invalid chat response.");
     }
     if (!payload || typeof payload !== "object") throw new Error("Ollama returned an invalid chat response.");
-    const result = payload as { message?: { content?: unknown }; prompt_eval_count?: unknown; eval_count?: unknown };
+    const result = payload as { message?: { content?: unknown; tool_calls?: unknown }; prompt_eval_count?: unknown; eval_count?: unknown };
     if (typeof result.message?.content !== "string") throw new Error("Ollama returned an invalid chat response.");
     return {
       content: result.message.content,
       promptTokens: typeof result.prompt_eval_count === "number" ? result.prompt_eval_count : null,
-      completionTokens: typeof result.eval_count === "number" ? result.eval_count : null
+      completionTokens: typeof result.eval_count === "number" ? result.eval_count : null,
+      toolCalls: parseToolCalls(result.message.tool_calls)
     };
+  }
+
+  async chatStream(input: {
+    model: string;
+    messages: ChatMessage[];
+    tools?: OllamaToolDefinition[];
+    signal?: AbortSignal;
+    onDelta?: (content: string) => void;
+  }): Promise<ChatResult> {
+    const response = await this.fetchWithRetry("/api/chat", {
+      method: "POST",
+      body: JSON.stringify({ model: input.model, messages: input.messages, stream: true, ...(input.tools?.length ? { tools: input.tools } : {}) }),
+      signal: input.signal
+    });
+    if (!response.body) throw new Error("Ollama returned an empty streaming response.");
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let pending = "";
+    let content = "";
+    let promptTokens: number | null = null;
+    let completionTokens: number | null = null;
+    let toolCalls: ChatToolCall[] = [];
+
+    const consume = (line: string) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      let item: unknown;
+      try { item = JSON.parse(trimmed); }
+      catch { throw new Error("Ollama returned an invalid streaming chat response."); }
+      if (!item || typeof item !== "object") throw new Error("Ollama returned an invalid streaming chat response.");
+      const event = item as { message?: { content?: unknown; tool_calls?: unknown }; prompt_eval_count?: unknown; eval_count?: unknown };
+      if (typeof event.message?.content === "string" && event.message.content) {
+        content += event.message.content;
+        input.onDelta?.(event.message.content);
+      }
+      const calls = parseToolCalls(event.message?.tool_calls);
+      if (calls.length) toolCalls = mergeToolCalls(toolCalls, calls);
+      if (typeof event.prompt_eval_count === "number") promptTokens = event.prompt_eval_count;
+      if (typeof event.eval_count === "number") completionTokens = event.eval_count;
+    };
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        pending += decoder.decode(value, { stream: !done });
+        const lines = pending.split("\n");
+        pending = lines.pop() ?? "";
+        for (const line of lines) consume(line);
+        if (done) break;
+      }
+      if (pending.trim()) consume(pending);
+    } catch (error) {
+      await reader.cancel().catch(() => undefined);
+      if (input.signal?.aborted) throw new Error("Ollama request cancelled.");
+      throw error instanceof Error ? error : new Error("Ollama streaming request failed.");
+    } finally {
+      reader.releaseLock();
+    }
+    return { content, promptTokens, completionTokens, toolCalls };
   }
 
   async embed(model: string, input: string | string[], signal?: AbortSignal): Promise<EmbeddingResult> {
@@ -242,4 +322,30 @@ export class OllamaClient {
     await Promise.all(workers);
     return results;
   }
+}
+
+function parseToolCalls(value: unknown): ChatToolCall[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item): ChatToolCall[] => {
+    if (!item || typeof item !== "object") return [];
+    const call = item as { id?: unknown; type?: unknown; function?: { name?: unknown; arguments?: unknown } };
+    if (typeof call.function?.name !== "string") return [];
+    const args = call.function.arguments;
+    if (typeof args !== "string" && (!args || typeof args !== "object" || Array.isArray(args))) return [];
+    return [{
+      ...(typeof call.id === "string" ? { id: call.id } : {}),
+      type: "function",
+      function: { name: call.function.name, arguments: args as Record<string, unknown> | string }
+    }];
+  });
+}
+
+function mergeToolCalls(previous: ChatToolCall[], next: ChatToolCall[]): ChatToolCall[] {
+  const merged = [...previous];
+  for (const call of next) {
+    const index = call.id ? merged.findIndex((item) => item.id === call.id) : merged.findIndex((item) => item.function.name === call.function.name);
+    if (index < 0) merged.push(call);
+    else merged[index] = call;
+  }
+  return merged;
 }
