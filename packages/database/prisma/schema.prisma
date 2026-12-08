@@ -102,6 +102,35 @@ enum MemoryConflictStatus {
   RESOLVED
 }
 
+enum TaskStatus {
+  PENDING
+  RUNNING
+  PAUSED
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum TaskStepStatus {
+  PENDING
+  RUNNING
+  WAITING_APPROVAL
+  COMPLETED
+  FAILED
+  SKIPPED
+}
+
+enum ApprovalKind {
+  ARTIFACT_WRITE
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+}
+
 model Conversation {
   id          String              @id @default(cuid())
   title       String              @default("New conversation")
@@ -111,6 +140,8 @@ model Conversation {
   messages    Message[]
   runs        AgentRun[]
   summaries   ConversationSummary[]
+  tasks       Task[]
+  taskLinks  ConversationTaskLink[] @relation("ConversationTaskLinks")
 
   @@index([updatedAt])
 }
@@ -128,6 +159,7 @@ model Message {
   regeneratedRuns AgentRun[]               @relation("RegeneratedRun")
   regenerationParent Message?              @relation("MessageRegeneration", fields: [regeneratesMessageId], references: [id], onDelete: SetNull)
   regenerationChildren Message[]           @relation("MessageRegeneration")
+  tasks                Task[]                  @relation("TaskSourceMessage")
 
   @@index([conversationId, createdAt])
   @@index([regeneratesMessageId])
@@ -151,12 +183,16 @@ model AgentRun {
   promptTokens    Int?
   completionTokens Int?
   completedAt    DateTime?
+  claimGeneration Int           @default(0)
+  pgBossJobId      String?
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
   conversation   Conversation  @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   userMessage    Message       @relation(fields: [userMessageId], references: [id], onDelete: Cascade)
   regeneratesFrom Message?     @relation("RegeneratedRun", fields: [regeneratesFromId], references: [id], onDelete: SetNull)
   events         AgentRunEvent[]
+  toolExecutions ToolExecution[] @relation("AgentRunToolExecutions")
+  approvals     Approval[] @relation("AgentRunApprovals")
 
   @@index([status, createdAt])
   @@index([status, availableAt])
@@ -187,6 +223,171 @@ model ConversationSummary {
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
   @@index([conversationId, createdAt])
+}
+
+model Task {
+  id                 String     @id @default(cuid())
+  title              String?    @db.VarChar(120)
+  instruction        String     @db.Text
+  status             TaskStatus @default(PENDING)
+  plan               Json?
+  result             String?    @db.Text
+  error              String?
+  priority           Int        @default(0)
+  attempt            Int        @default(0)
+  maxAttempts        Int        @default(3)
+  conversationId     String?
+  sourceMessageId   String?
+  idempotencyKey    String?    @unique
+  pauseRequested    Boolean    @default(false)
+  cancelRequested   Boolean    @default(false)
+  workerId           String?
+  claimGeneration   Int        @default(0)
+  logSequence        Int        @default(0)
+  checkpointSequence Int       @default(0)
+  startedAt          DateTime?
+  heartbeatAt        DateTime?
+  completedAt        DateTime?
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+
+  conversation       Conversation?          @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  sourceMessage      Message?               @relation("TaskSourceMessage", fields: [sourceMessageId], references: [id], onDelete: SetNull)
+  steps              TaskStep[]
+  checkpoints        TaskCheckpoint[]
+  logs               TaskLog[]
+  artifacts          Artifact[]
+  approvals          Approval[]
+  toolExecutions     ToolExecution[]
+  conversationLinks ConversationTaskLink[] @relation("TaskConversationLinks")
+
+  @@index([status, priority, createdAt])
+  @@index([conversationId, createdAt])
+  @@index([heartbeatAt])
+}
+
+model TaskStep {
+  id           String         @id @default(cuid())
+  taskId       String
+  ordinal      Int
+  title        String
+  instruction String         @db.Text
+  status       TaskStepStatus @default(PENDING)
+  output       String?        @db.Text
+  error        String?
+  startedAt    DateTime?
+  completedAt DateTime?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  task         Task             @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  checkpoints TaskCheckpoint[]
+  logs        TaskLog[]
+  approvals   Approval[]
+
+  @@unique([taskId, ordinal])
+}
+
+model TaskCheckpoint {
+  id        String    @id @default(cuid())
+  taskId    String
+  sequence  Int
+  stepId    String?
+  state     Json
+  createdAt DateTime  @default(now())
+  task      Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  step      TaskStep? @relation(fields: [stepId], references: [id], onDelete: SetNull)
+
+  @@unique([taskId, sequence])
+}
+
+model TaskLog {
+  id        String    @id @default(cuid())
+  taskId    String
+  sequence  Int
+  stepId    String?
+  level     String
+  type      String
+  message   String    @db.Text
+  data      Json?
+  createdAt DateTime  @default(now())
+  task      Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  step      TaskStep? @relation(fields: [stepId], references: [id], onDelete: SetNull)
+
+  @@unique([taskId, sequence])
+  @@index([taskId, createdAt])
+}
+
+model ConversationTaskLink {
+  id             String   @id @default(cuid())
+  conversationId String
+  taskId         String
+  messageId      String?
+  relation       String   @default("ORIGIN")
+  createdAt      DateTime @default(now())
+  conversation   Conversation @relation("ConversationTaskLinks", fields: [conversationId], references: [id], onDelete: Cascade)
+  task          Task     @relation("TaskConversationLinks", fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, taskId])
+}
+
+model Artifact {
+  id          String   @id @default(cuid())
+  taskId      String
+  relativePath String
+  mimeType     String   @default("text/plain")
+  size        Int
+  sha256      String
+  createdBy  String   @default("agent")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  expiresAt  DateTime?
+  deletedAt  DateTime?
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, relativePath])
+  @@index([taskId, createdAt])
+  @@index([expiresAt])
+}
+
+model Approval {
+  id         String         @id @default(cuid())
+  kind       ApprovalKind
+  status     ApprovalStatus @default(PENDING)
+  taskId     String?
+  stepId     String?
+  runId      String?
+  payload    Json
+  reason     String?
+  decidedBy String?
+  decidedAt DateTime?
+  expiresAt  DateTime?
+  renewedFromId String?
+  createdAt  DateTime        @default(now())
+  task       Task?          @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  step       TaskStep?      @relation(fields: [stepId], references: [id], onDelete: SetNull)
+  run        AgentRun?      @relation("AgentRunApprovals", fields: [runId], references: [id], onDelete: SetNull)
+  renewedFrom Approval?     @relation("ApprovalRenewal", fields: [renewedFromId], references: [id], onDelete: SetNull)
+  renewals   Approval[]     @relation("ApprovalRenewal")
+
+  @@index([status, createdAt])
+  @@index([taskId, createdAt])
+}
+
+model ToolExecution {
+  id            String   @id @default(cuid())
+  taskId        String?
+  runId         String?
+  toolName      String
+  idempotencyKey String @unique
+  input         Json
+  output        Json?
+  status        String
+  error         String?
+  startedAt     DateTime?
+  completedAt   DateTime?
+  task          Task?    @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  run           AgentRun? @relation("AgentRunToolExecutions", fields: [runId], references: [id], onDelete: SetNull)
 }
 
 model MemoryDocument {
