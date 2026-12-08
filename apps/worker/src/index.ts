@@ -9,6 +9,7 @@ import {
   runAgentTurn,
   saveConversationSummary
 } from "@fuse/agent";
+import { visibleBranch } from "./history";
 
 const logger = createLogger("worker");
 const env = loadEnv();
@@ -32,7 +33,14 @@ async function claimRun(runId: string): Promise<void> {
     where: { id: runId },
     include: {
       userMessage: true,
-      conversation: { include: { messages: { orderBy: { createdAt: "asc" } } } }
+      conversation: {
+        include: {
+          messages: {
+            orderBy: { createdAt: "asc" },
+            include: { regenerationChildren: { select: { id: true } } }
+          }
+        }
+      }
     }
   });
   if (!run) return;
@@ -75,7 +83,8 @@ async function claimRun(runId: string): Promise<void> {
   const onEvent = async (type: string, data: Record<string, unknown>): Promise<void> => {
     await recordAgentRunEvent(runId, type, data);
   };
-  const history = run.conversation.messages.map((message) => ({
+  const visible = visibleBranch(run.conversation.messages, run.regeneratesFromId);
+  const history = visible.map((message) => ({
     id: message.id,
     role: message.role,
     content: message.content,
@@ -113,7 +122,13 @@ async function claimRun(runId: string): Promise<void> {
   const completedAt = new Date();
   await db.$transaction([
     db.message.create({
-      data: { conversationId: run.conversationId, role: "ASSISTANT", content: result.content, modelName }
+      data: {
+        conversationId: run.conversationId,
+        role: "ASSISTANT",
+        content: result.content,
+        modelName,
+        regeneratesMessageId: run.regeneratesFromId ?? null
+      }
     }),
     db.agentRun.update({
       where: { id: runId },

@@ -8,7 +8,16 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   const { id } = await params;
   const run = await db.agentRun.findUnique({
     where: { id },
-    include: { conversation: { include: { messages: { orderBy: { createdAt: "asc" } } } } }
+    include: {
+      conversation: {
+        include: {
+          messages: {
+            where: { regenerationChildren: { none: {} } },
+            orderBy: { createdAt: "asc" }
+          }
+        }
+      }
+    }
   });
   if (!run) return Response.json({ error: "Run not found." }, { status: 404 });
   return Response.json({ id: run.id, status: run.status.toLowerCase(), error: run.error, messages: run.conversation.messages });

@@ -1,6 +1,6 @@
 # FUSE Phase 2 — Conversation and Agent Vertical Slice
 
-**Status:** In progress  
+**Status:** Implemented; automated verification passing, live model-run smoke test pending a primary model assignment  
 **Started:** 2026-12-07  
 **Baseline:** Phase 0 implementation is verified, with workspace initialization awaiting user approval. Phase 1 memory core is implemented and verified; its first live index awaits embedding-role assignment.
 
@@ -33,25 +33,31 @@ From `docs/superpowers/specs/2026-12-07-fuse-design.md`:
 - Added a chat workspace surface with conversation navigation, composer, status, stop and local-model labeling.
 - Mutating API routes reject cross-origin requests.
 
-### Remaining for Phase 2
+### Implemented after worker wiring
 
-- Build the context builder on the Phase 1 retrieval API, honoring its token budget and rendering file/line citations.
-- Add approved memory read/search/proposal tools to the native tool registry, including schema validation, authorization, audit and tool activity events.
-- Persisted conversation summaries.
-- Token-by-token Ollama streaming; current SSE reports run/message state and delivers the completed assistant response.
-- Model-role routing and explicit chat-only behavior when no tool-capable primary role is assigned.
-- Approved-root read-only file tools and Ollama model tools.
-- Planner and bounded tool loop.
-- Regeneration history and reliable worker restart recovery for interrupted runs.
-- Post-response memory extraction proposals.
-- Markdown/code rendering and polished error/loading states.
+- Context builder consumes Phase 1 retrieval, honors `FUSE_CONTEXT_TOKEN_BUDGET`, includes core memory and persisted summaries, and renders `[path:line-line]` citations with `context.built` events.
+- Native tool registry: `read_memory`, `search_memory`, `propose_memory` (review-only), approved-root read-only file tools, and Ollama model tools, all schema-validated with audit and `tool.*` activity events.
+- Planner for complex requests (FAST role, falling back to PRIMARY) and a bounded tool loop capped by `FUSE_MAX_AGENT_STEPS`.
+- Persisted conversation summaries written after enough new messages, then fed back into later turns.
+- Token-by-token Ollama streaming through `chatStream`; SSE replays persisted `AgentRunEvent` records (including `message.delta`) and finishes with a terminal snapshot.
+- Worker persists the assistant message and token usage, then proposes memory extractions after the turn completes.
+- Worker lease heartbeats plus stale-run requeue and attempt-limit failure recovery for interrupted runs.
+- Regeneration history using `AgentRun.regeneratesFromId` / `Message.regeneratesMessageId`; superseded branches are hidden from conversations and agent history.
+- Chat renders Markdown and fenced code, streams assistant text live, shows tool/plan activity, and exposes a stop/regenerate control.
+- Tool capability is detected per primary model; models without tool support run in explicit chat-only mode.
+
+### Remaining follow-ups
+
+- Live end-to-end run against a user-assigned primary Ollama model in Setup (no model role is currently assigned in the local database).
+- Optional richer code highlighting and per-tool activity UI.
 
 ## Verification
 
-Foundation and memory-core verification are recorded in [`docs/phase-reports/phase-0.md`](../../phase-reports/phase-0.md) and [`docs/phase-reports/phase-1.md`](../../phase-reports/phase-1.md). Phase 2 implementation-specific verification is still outstanding.
+Foundation and memory-core verification are recorded in [`docs/phase-reports/phase-0.md`](../../phase-reports/phase-0.md) and [`docs/phase-reports/phase-1.md`](../../phase-reports/phase-1.md). Phase 2 automated verification is recorded in [`docs/phase-reports/phase-2.md`](../../phase-reports/phase-2.md).
 
 ## Known implementation limits
 
-- This is an initial vertical slice, not a completed Phase 2 agent. The worker currently makes a plain chat request and does not call tools or perform retrieval.
-- SSE polls persisted run state and emits updates; the model response itself is not streamed token by token yet.
-- If a worker exits while a run is `RUNNING`, a recovery/lease policy is still required before claiming restart recovery.
+- The agent runtime, tool loop, streaming, recovery and regeneration are implemented; a live run still requires assigning a primary model in Setup.
+- Tool use is enabled only when the selected primary model reports the `tools` capability; otherwise the same model answers in chat-only mode.
+- Conversation regeneration keeps prior branches in the database but hides superseded messages from the UI and from agent history.
+- Memory proposals remain review-only; the agent never writes canonical memory files directly.

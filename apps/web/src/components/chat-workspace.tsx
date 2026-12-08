@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
+import MarkdownMessage from "./markdown-message";
 
 type Conversation = { id: string; title: string; updatedAt: string; _count?: { messages: number } };
 type Message = { id: string; role: "USER" | "ASSISTANT" | "SYSTEM"; content: string; createdAt: string; modelName?: string | null };
@@ -146,9 +147,31 @@ export default function ChatWorkspace() {
     await fetch(`/api/v1/runs/${runId}`, { method: "DELETE" });
   }
 
+  async function regenerate(messageId: string) {
+    if (!conversationId || busy) return;
+    setBusy(true);
+    setNotice("");
+    setStreamText("");
+    setActivity("");
+    const response = await fetch(`/api/v1/conversations/${conversationId}/regenerate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messageId })
+    });
+    if (!response.ok) {
+      setBusy(false);
+      setNotice((await response.json().catch(() => null))?.error ?? "Could not regenerate this response.");
+      return;
+    }
+    const result = await response.json() as { run: { id: string } };
+    setRunId(result.run.id);
+  }
+
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void sendMessage(); }
   }
+
+  const visibleMessages = messages.filter((message) => message.role !== "SYSTEM");
 
   return (
     <main className="workspace">
@@ -184,16 +207,22 @@ export default function ChatWorkspace() {
             </div>
           ) : (
             <div className="thread">
-              {messages.filter((message) => message.role !== "SYSTEM").map((message) => (
+              {visibleMessages.map((message, index) => (
                 <article key={message.id} className={`message message-${message.role.toLowerCase()}`}>
                   <div className="avatar">{message.role === "USER" ? "B" : "F"}</div>
-                  <div className="message-body"><div className="message-author">{message.role === "USER" ? "You" : "FUSE"}</div><div className="message-content">{message.content}</div></div>
+                  <div className="message-body">
+                    <div className="message-author">{message.role === "USER" ? "You" : "FUSE"}</div>
+                    <div className="message-content">{message.role === "ASSISTANT" ? <MarkdownMessage content={message.content} /> : message.content}</div>
+                    {message.role === "ASSISTANT" && !busy && index === visibleMessages.length - 1 && (
+                      <button type="button" className="regenerate-button" onClick={() => void regenerate(message.id)}>↻ Regenerate</button>
+                    )}
+                  </div>
                 </article>
               ))}
               {streamText && (
                 <article className="message message-assistant">
                   <div className="avatar">F</div>
-                  <div className="message-body"><div className="message-author">FUSE</div><div className="message-content">{streamText}</div></div>
+                  <div className="message-body"><div className="message-author">FUSE</div><div className="message-content"><MarkdownMessage content={streamText} /></div></div>
                 </article>
               )}
               {busy && <div className="thinking"><span className="thinking-dots"><i /><i /><i /></span> {activity || (streamText ? "Responding" : "FUSE is thinking")}</div>}

@@ -48,7 +48,14 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
             select: {
               status: true,
               error: true,
-              conversation: { select: { messages: { orderBy: { createdAt: "asc" } } } }
+              conversation: {
+                select: {
+                  messages: {
+                    where: { regenerationChildren: { none: {} } },
+                    orderBy: { createdAt: "asc" }
+                  }
+                }
+              }
             }
           });
           if (closed) return;

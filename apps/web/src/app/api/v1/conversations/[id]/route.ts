@@ -8,7 +8,13 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   const { id } = await params;
   const conversation = await db.conversation.findUnique({
     where: { id },
-    include: { messages: { orderBy: { createdAt: "asc" } }, runs: { orderBy: { createdAt: "desc" }, take: 1 } }
+    include: {
+      messages: {
+        where: { regenerationChildren: { none: {} } },
+        orderBy: { createdAt: "asc" }
+      },
+      runs: { orderBy: { createdAt: "desc" }, take: 1 }
+    }
   });
   if (!conversation) return Response.json({ error: "Conversation not found." }, { status: 404 });
   return Response.json(conversation);

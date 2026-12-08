@@ -15,24 +15,26 @@
     "typecheck": "next typegen && tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@fuse/config": "workspace:*",
+    "@fuse/contracts": "workspace:*",
+    "@fuse/database": "workspace:*",
+    "@fuse/memory": "workspace:*",
+    "@fuse/observability": "workspace:*",
+    "@fuse/ollama": "workspace:*",
     "next": "16.5.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "@fuse/contracts": "workspace:*",
-    "@fuse/observability": "workspace:*",
-    "@fuse/database": "workspace:*",
-    "@fuse/config": "workspace:*",
-    "@fuse/memory": "workspace:*",
-    "@fuse/ollama": "workspace:*",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "typescript": "^5.7.0",
     "@types/node": "^22.12.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "autoprefixer": "^10.4.16",
     "postcss": "^8.4.31",
     "tailwindcss": "^4.3.5",
-    "autoprefixer": "^10.4.16"
+    "typescript": "^5.7.0"
   }
 }
