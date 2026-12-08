@@ -58,23 +58,23 @@ export function createLogger(name: string, base: Record<string, unknown> = {}): 
   const level = getLogLevel();
   return {
     debug: (message, fields) => {
-      if (LEVELS.debug > LEVELS[level]) return;
-      const line = `${new Date().toISOString()} debug ${name}: ${redactStringSafe(message)} ${redactObject({ ...base, ...fields })}`;
+      if (LEVELS.debug < LEVELS[level]) return;
+      const line = `${new Date().toISOString()} debug ${name}: ${redactStringSafe(message)} ${JSON.stringify(redactObject({ ...base, ...fields }))}`;
       process.stdout.write(`${line}\n`);
     },
     info: (message, fields) => {
-      if (LEVELS.info <= LEVELS[level]) return;
-      const line = `${new Date().toISOString()} info ${name}: ${redactStringSafe(message)} ${redactObject({ ...base, ...fields })}`;
+      if (LEVELS.info < LEVELS[level]) return;
+      const line = `${new Date().toISOString()} info ${name}: ${redactStringSafe(message)} ${JSON.stringify(redactObject({ ...base, ...fields }))}`;
       process.stdout.write(`${line}\n`);
     },
     warn: (message, fields) => {
-      if (LEVELS.warn <= LEVELS[level]) return;
-      const line = `${new Date().toISOString()} warn ${name}: ${redactStringSafe(message)} ${redactObject({ ...base, ...fields })}`;
+      if (LEVELS.warn < LEVELS[level]) return;
+      const line = `${new Date().toISOString()} warn ${name}: ${redactStringSafe(message)} ${JSON.stringify(redactObject({ ...base, ...fields }))}`;
       process.stderr.write(`${line}\n`);
     },
     error: (message, fields) => {
-      if (LEVELS.error <= LEVELS[level]) return;
-      const line = `${new Date().toISOString()} error ${name}: ${redactStringSafe(message)} ${redactObject({ ...base, ...fields })}`;
+      if (LEVELS.error < LEVELS[level]) return;
+      const line = `${new Date().toISOString()} error ${name}: ${redactStringSafe(message)} ${JSON.stringify(redactObject({ ...base, ...fields }))}`;
       process.stderr.write(`${line}\n`);
     },
     child: (fields: Record<string, unknown>): Logger => createLogger(name, { ...base, ...fields }),
