@@ -5,9 +5,11 @@ import type { FormEvent } from "react";
 
 type MemoryFile = { path: string; size: number; mtimeMs: number };
 type Citation = { path: string; startLine: number; endLine: number; headingPath: string[]; content: string; score: number };
-type Proposal = { id: string; operation: string; targetPath: string; rationale: string; confidence: number; proposedContent: string | null };
+type Proposal = { id: string; operation: string; targetPath: string; rationale: string; confidence: number; proposedContent: string | null; status: string; dreamRunId?: string | null };
 type Version = { id: string; version: number; reason: string | null; createdAt: string };
 type Conflict = { id: string; topic: string; paths: string[]; statements: unknown; createdAt: string };
+type DreamRun = { id: string; status: string; trigger: string; windowStart: string; windowEnd: string; summary: string | null; statistics: unknown; error: string | null; createdAt: string; completedAt: string | null; proposalCount?: number; conflictCount?: number; versionCount?: number };
+type DreamRunDetail = DreamRun & { proposals: Proposal[]; conflicts: Conflict[]; versions: (Version & { relativePath: string })[] };
 
 export default function MemoryWorkspace() {
   const [files, setFiles] = useState<MemoryFile[]>([]);
@@ -16,6 +18,8 @@ export default function MemoryWorkspace() {
   const [versions, setVersions] = useState<Version[]>([]);
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [conflicts, setConflicts] = useState<Conflict[]>([]);
+  const [dreamRuns, setDreamRuns] = useState<DreamRun[]>([]);
+  const [selectedDream, setSelectedDream] = useState<DreamRunDetail | null>(null);
   const [resolutions, setResolutions] = useState<Record<string, string>>({});
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Citation[]>([]);
@@ -25,14 +29,15 @@ export default function MemoryWorkspace() {
 
   const refresh = useCallback(async () => {
     try {
-      const [treeResponse, proposalResponse, conflictResponse] = await Promise.all([
+      const [treeResponse, proposalResponse, conflictResponse, dreamResponse] = await Promise.all([
         fetch("/api/v1/memory/tree", { cache: "no-store" }),
         fetch("/api/v1/memory/proposals", { cache: "no-store" }),
-        fetch("/api/v1/memory/conflicts", { cache: "no-store" })
+        fetch("/api/v1/memory/conflicts", { cache: "no-store" }),
+        fetch("/api/v1/memory/dream?limit=20", { cache: "no-store" })
       ]);
       if (!treeResponse.ok) throw new Error("Initialize the memory directory from Setup before opening Memory.");
-      const [tree, pending, openConflicts] = await Promise.all([treeResponse.json(), proposalResponse.json(), conflictResponse.json()]);
-      setFiles(tree); setProposals(pending); setConflicts(openConflicts);
+      const [tree, pending, openConflicts, runs] = await Promise.all([treeResponse.json(), proposalResponse.json(), conflictResponse.json(), dreamResponse.ok ? dreamResponse.json() : []]);
+      setFiles(tree); setProposals(pending); setConflicts(openConflicts); setDreamRuns(runs);
       if (!selectedPath && tree.length) setSelectedPath(tree[0].path);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not load memory."); }
   }, [selectedPath]);
@@ -98,6 +103,31 @@ export default function MemoryWorkspace() {
     if (!response.ok) { setError(body.error?.message ?? "Proposal review failed."); return; }
     setNotice(`Proposal ${action === "approve" ? "approved" : "rejected"}.`);
     await refresh();
+    if (selectedDream) await openDream(selectedDream.id);
+  }
+
+  async function openDream(id: string) {
+    try {
+      const response = await fetch(`/api/v1/memory/dream/${encodeURIComponent(id)}`, { cache: "no-store" });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error?.message ?? "Could not load this dream run.");
+      setSelectedDream(body.run);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not load this dream run."); }
+  }
+
+  async function startDream() {
+    setBusy(true); setError(""); setNotice("");
+    const windowEnd = new Date();
+    const windowStart = new Date(windowEnd.getTime() - 7 * 24 * 60 * 60 * 1000);
+    try {
+      const response = await fetch("/api/v1/memory/dream", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ windowStart: windowStart.toISOString(), windowEnd: windowEnd.toISOString() }) });
+      const body = await response.json();
+      if (!response.ok && !body.run) throw new Error(body.error?.message ?? "Could not start a dream run.");
+      setNotice(body.run?.status === "FAILED" ? "Dream run failed. Inspect its recorded details below." : "Dream run recorded. Review its proposals before approval.");
+      await refresh();
+      if (body.run?.id) await openDream(body.run.id);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not start a dream run."); }
+    finally { setBusy(false); }
   }
 
   async function restoreVersion(versionId: string) {
@@ -121,13 +151,14 @@ export default function MemoryWorkspace() {
   return (
     <main className="memory-page">
       <header className="memory-header"><a href="/" className="setup-brand"><span>F</span> FUSE</a><div><a href="/">Workspace</a><a href="/tasks">Tasks</a><a href="/setup">Setup</a></div></header>
-      <div className="memory-heading"><div><p className="setup-eyebrow">CANONICAL MARKDOWN · LOCAL INDEX</p><h1>Memory</h1><p>Files remain readable on disk. Search results include the source file and line range.</p></div><button className="primary-button" onClick={() => void reindex()} disabled={busy}>Reindex memory</button></div>
+      <div className="memory-heading"><div><p className="setup-eyebrow">CANONICAL MARKDOWN · LOCAL INDEX</p><h1>Memory</h1><p>Files remain readable on disk. Search results include the source file and line range.</p></div><div className="memory-actions"><button className="subtle-button" onClick={() => void startDream()} disabled={busy}>Dream over last 7 days</button><button className="primary-button" onClick={() => void reindex()} disabled={busy}>Reindex memory</button></div></div>
       {(error || notice) && <div className={error ? "memory-alert" : "memory-notice"} role={error ? "alert" : "status"}>{error || notice}</div>}
       <div className="memory-grid">
         <aside className="memory-panel memory-tree"><h2>Files <span>{files.length}</span></h2>{files.map((file) => <button key={file.path} className={selectedPath === file.path ? "active" : ""} onClick={() => void loadFile(file.path)}>{file.path}</button>)}</aside>
         <section className="memory-panel memory-editor"><div className="memory-panel-title"><h2>{selectedPath || "Select a memory file"}</h2><button className="subtle-button" onClick={() => void saveFile()} disabled={busy || !selectedPath}>Save changes</button></div><textarea aria-label="Memory Markdown content" value={content} onChange={(event) => setContent(event.target.value)} spellCheck={false} /><div className="memory-versions"><h3>Versions</h3>{versions.map((version) => <div key={version.id}><span>v{version.version} · {new Date(version.createdAt).toLocaleString()}</span><button onClick={() => void restoreVersion(version.id)}>Restore</button></div>)}{!versions.length && <p>No previous versions yet.</p>}</div></section>
       </div>
       <div className="memory-lower-grid">
+        <section className="memory-panel"><div className="memory-panel-title"><h2>Dream runs</h2><span>{dreamRuns.length} recent</span></div>{dreamRuns.map((run) => <button className={`dream-run-row${selectedDream?.id === run.id ? " active" : ""}`} key={run.id} onClick={() => void openDream(run.id)}><strong>{run.status} · {new Date(run.createdAt).toLocaleString()}</strong><small>{new Date(run.windowStart).toLocaleDateString()} – {new Date(run.windowEnd).toLocaleDateString()}</small><small>{run.proposalCount ?? 0} proposals · {run.conflictCount ?? 0} conflicts · {run.versionCount ?? 0} versions</small></button>)}{!dreamRuns.length && <p className="memory-empty">No dream runs yet. Start a manual run to propose evidence-backed changes.</p>}{selectedDream && <div className="dream-detail"><h3>Run details</h3><p><strong>{selectedDream.trigger}</strong> · {selectedDream.status}</p><p>Window: {new Date(selectedDream.windowStart).toLocaleString()} – {new Date(selectedDream.windowEnd).toLocaleString()}</p>{selectedDream.summary && <p>{selectedDream.summary}</p>}{selectedDream.error && <p className="dream-error">{selectedDream.error}</p>}<pre>{JSON.stringify(selectedDream.statistics ?? {}, null, 2)}</pre><h3>Generated proposals · {selectedDream.proposals.length}</h3>{selectedDream.proposals.map((proposal) => <article className="proposal-row" key={proposal.id}><strong>{proposal.operation} · {proposal.targetPath}</strong><p>{proposal.rationale}</p>{proposal.proposedContent && <pre>{proposal.proposedContent}</pre>}{proposal.status === "PENDING" ? <div><button onClick={() => void reviewProposal(proposal.id, "approve")}>Approve</button><button onClick={() => void reviewProposal(proposal.id, "reject")}>Reject</button></div> : <small>{proposal.status}{proposal.dreamRunId ? ` · run ${proposal.dreamRunId}` : ""}</small>}</article>)}<h3>Conflicts · {selectedDream.conflicts.length}</h3>{selectedDream.conflicts.map((conflict) => <article className="dream-list-item" key={conflict.id}><strong>{conflict.topic}</strong><p>{conflict.paths.join(", ")}</p><pre>{JSON.stringify(conflict.statements, null, 2)}</pre></article>)}<h3>Version snapshots · {selectedDream.versions.length}</h3>{selectedDream.versions.map((version) => <button className="dream-version" key={version.id} onClick={() => void loadFile(version.relativePath)}>{version.relativePath} · v{version.version} · {new Date(version.createdAt).toLocaleString()}</button>)}</div>}</section>
         <section className="memory-panel"><div className="memory-panel-title"><h2>Search memory</h2></div><form className="memory-search-form" onSubmit={searchMemory}><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search indexed Markdown…" aria-label="Search indexed memory"/><button className="subtle-button" type="submit" disabled={busy || !query.trim()}>Search</button></form><div className="citation-list">{results.map((item, index) => <article key={`${item.path}:${item.startLine}:${index}`}><button onClick={() => void loadFile(item.path)}>{item.path} · lines {item.startLine}–{item.endLine}</button><p>{item.content}</p></article>)}{!results.length && <p className="memory-empty">Search returns citations after an embedding model is assigned and the index is built.</p>}</div></section>
         <section className="memory-panel"><div className="memory-panel-title"><h2>Pending proposals</h2><span>{proposals.length}</span></div>{proposals.map((proposal) => <article className="proposal-row" key={proposal.id}><strong>{proposal.operation} · {proposal.targetPath}</strong><p>{proposal.rationale}</p><small>{Math.round(proposal.confidence * 100)}% confidence</small><div><button onClick={() => void reviewProposal(proposal.id, "approve")}>Approve</button><button onClick={() => void reviewProposal(proposal.id, "reject")}>Reject</button></div></article>)}{!proposals.length && <p className="memory-empty">There are no pending memory proposals.</p>}<div className="conflict-list"><h3>Open conflicts · {conflicts.length}</h3>{conflicts.map((conflict) => <article key={conflict.id}><strong>{conflict.topic}</strong><p>{conflict.paths.join(", ")}</p><input aria-label={`Resolution for ${conflict.topic}`} value={resolutions[conflict.id] ?? ""} onChange={(event) => setResolutions((current) => ({ ...current, [conflict.id]: event.target.value }))} placeholder="Record how this conflict was resolved"/><button onClick={() => void resolveConflict(conflict.id)} disabled={!resolutions[conflict.id]?.trim()}>Resolve</button></article>)}</div>{!conflicts.length && <p className="memory-empty">No unresolved conflicts.</p>}</section>
       </div>

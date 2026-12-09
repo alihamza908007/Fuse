@@ -1,12 +1,12 @@
 # FUSE Phase 4 — Dreaming Implementation Plan
 
-**Status:** In progress — 2026-12-09. The manual run, proposal, and status API slice is implemented and verified on `fuse_test`; inspection UI, rollback, and scheduling remain.
+**Status:** In progress — 2026-12-09. Manual runs and run inspection/controlled review are implemented and verified on `fuse_test`; rollback and scheduling remain.
 
 **Goal:** Add scheduled and manual memory consolidation that reviews recent activity and daily notes, produces traceable proposals for review, detects duplicates and conflicts, and supports inspection and rollback without silently rewriting original history.
 
 **Source of truth:** `docs/superpowers/specs/2026-12-07-fuse-design.md`, §Dreaming and §Phase 4. The spec requires recurring preference/fact/lesson/project/decision detection, duplicate/conflict handling, stale material archival, human review by default, inspectable rollback manifests, and immutable original daily history.
 
-**Current implementation baseline:** Memory files, proposal persistence/review, version snapshots, conflict records and conflict resolution APIs/UI exist. No `DreamRun` model, dream service, dream API, queue handler, schedule, or run-inspection/rollback UI currently exists. Keep all model inference on the configured local Ollama service. Reuse existing proposal/version/conflict mechanisms rather than creating parallel persistence paths.
+**Current implementation baseline:** The additive `DreamRun` schema and active-run uniqueness migrations are committed, and the manual memory-dream service plus origin-protected create/status APIs are implemented. Manual runs create evidence-backed pending proposals only. Run history/detail inspection, Memory Explorer attribution/review, rollback, and scheduled queue processing remain pending. Keep all model inference on the configured local Ollama service. Reuse existing proposal/version/conflict mechanisms rather than creating parallel persistence paths.
 
 ## Delivery sequence
 
@@ -22,8 +22,8 @@ The follow-up migration `20261209113000_dream_run_active_key` adds a unique null
 
 ### 2. Run inspection and controlled review
 
-- Add a run history/detail API and Memory Explorer UI for status, time window, statistics, generated proposals, conflicts, and errors.
-- Attribute proposal approval and version snapshots to the originating dream run. Preserve existing user review as the only path that changes canonical files.
+- [x] Add a run history/detail API and Memory Explorer UI for status, time window, statistics, generated proposals, conflicts, and errors.
+- [x] Attribute proposal approvals, conflict records, and version snapshots to the originating dream run. Preserve existing user review as the only path that changes canonical files. Migration `20261209121500_dream_review_attribution` is applied and verified on `fuse_test`; it has not been applied to `fuse`.
 
 ### 3. Rollback
 
@@ -58,4 +58,4 @@ The follow-up migration `20261209113000_dream_run_active_key` adds a unique null
 
 ## Immediate next task
 
-Continue with delivery sequence 2: add dream-run history/detail presentation in Memory Explorer and attribute proposal review/version events to their originating run. Keep scheduling deferred until rollback and review flows are proven.
+Continue with delivery sequence 3: implement guarded rollback from the run manifest, including versioned restore/archive reversal and recorded rollback outcomes. Keep scheduling deferred until rollback is proven.

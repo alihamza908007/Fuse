@@ -97,7 +97,7 @@ export interface MemoryDreamDependencies {
   getPendingProposals: (targetPaths: string[]) => Promise<PendingProposal[]>;
   readTarget: (root: string, targetPath: string) => Promise<{ content: string; hash: string; sensitivity: DreamSensitivity } | null>;
   createProposal: (input: Parameters<typeof createMemoryProposal>[0]) => Promise<PendingProposal & { dreamRunId?: string | null }>;
-  recordConflict: (input: { topic: string; paths: string[]; statements: unknown[] }) => Promise<void>;
+  recordConflict: (input: { dreamRunId: string; topic: string; paths: string[]; statements: unknown[] }) => Promise<void>;
   chat: (modelName: string, messages: ChatMessage[]) => Promise<string>;
 }
 
@@ -139,20 +139,24 @@ const defaultDependencies: MemoryDreamDependencies = {
   },
   createProposal: createMemoryProposal,
   recordConflict: async (input) => {
-    const existing = await db.memoryConflict.findFirst({ where: { topic: input.topic, status: "OPEN" }, select: { id: true, paths: true, statements: true } });
+    const existing = await db.memoryConflict.findFirst({ where: { topic: input.topic, status: "OPEN" }, select: { id: true, paths: true, statements: true, dreamRunId: true } });
     if (existing) {
       const statements = Array.isArray(existing.statements) ? existing.statements : [];
       const keys = new Set(statements.map(conflictStatementKey));
       const additions = input.statements.filter((statement) => !keys.has(conflictStatementKey(statement)));
-      if (additions.length) {
+      if (additions.length || !existing.dreamRunId) {
         await db.memoryConflict.update({
           where: { id: existing.id },
-          data: { paths: [...new Set([...existing.paths, ...input.paths])], statements: [...statements, ...additions] as never }
+          data: {
+            paths: [...new Set([...existing.paths, ...input.paths])],
+            statements: [...statements, ...additions] as never,
+            dreamRunId: existing.dreamRunId ?? input.dreamRunId
+          }
         });
       }
       return;
     }
-    await db.memoryConflict.create({ data: { topic: input.topic, paths: input.paths, statements: input.statements as never } });
+    await db.memoryConflict.create({ data: { dreamRunId: input.dreamRunId, topic: input.topic, paths: input.paths, statements: input.statements as never } });
   },
   chat: async (modelName, messages) => {
     const env = loadEnv();
@@ -341,6 +345,7 @@ export async function runMemoryDream(input: MemoryDreamInput, overrides: Partial
       else statistics.duplicates += 1;
       if (incompatible.length) {
         await dependencies.recordConflict({
+          dreamRunId: parsedInput.dreamRunId,
           topic: targetPath,
           paths: [targetPath],
           statements: [...incompatible, { proposalId: saved.id, operation: proposal.operation, content, contentHash: proposedHash, rationale: proposal.rationale }]

@@ -3,9 +3,11 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { db } from "../../packages/database/src";
+import { createMemoryProposal, writeMemoryFile } from "../../packages/memory/src";
 import { setMemoryDreamDependenciesForTests } from "../../apps/web/src/lib/memory-dream";
-import { POST as createDreamRoute } from "../../apps/web/src/app/api/v1/memory/dream/route";
+import { GET as listDreamRoute, POST as createDreamRoute } from "../../apps/web/src/app/api/v1/memory/dream/route";
 import { GET as getDreamRoute } from "../../apps/web/src/app/api/v1/memory/dream/[id]/route";
+import { POST as reviewProposalRoute } from "../../apps/web/src/app/api/v1/memory/proposals/[id]/review/route";
 
 const ORIGIN = "http://127.0.0.1:3210";
 const WINDOW = {
@@ -50,6 +52,8 @@ describe("manual memory dream API", () => {
     setMemoryDreamDependenciesForTests(null);
     await db.memoryProposal.deleteMany();
     await db.memoryConflict.deleteMany();
+    await db.memoryVersion.deleteMany();
+    await db.memoryDocument.deleteMany();
     await db.dreamRun.deleteMany();
   });
 
@@ -89,7 +93,29 @@ describe("manual memory dream API", () => {
 
     const detail = await getDreamRoute(new Request(`${ORIGIN}/api/v1/memory/dream/${body.run.id}`), { params: Promise.resolve({ id: body.run.id }) });
     expect(detail.status).toBe(200);
-    expect(await detail.json()).toMatchObject({ run: { id: body.run.id, status: "COMPLETED" } });
+    expect(await detail.json()).toMatchObject({ run: { id: body.run.id, status: "COMPLETED", proposals: [{ id: proposal.id, status: "PENDING", dreamRunId: body.run.id }], conflicts: [], versions: [] } });
+
+    const history = await listDreamRoute(new Request(`${ORIGIN}/api/v1/memory/dream?limit=5`));
+    expect(history.status).toBe(200);
+    expect(await history.json()).toMatchObject([{ id: body.run.id, proposalCount: 1, conflictCount: 0, versionCount: 0 }]);
+  });
+
+  it("attributes an approved dream proposal's prior-content snapshot to its run", async () => {
+    const run = await db.dreamRun.create({ data: { trigger: "MANUAL", windowStart: new Date(WINDOW.windowStart), windowEnd: new Date(WINDOW.windowEnd), status: "COMPLETED" } });
+    const currentContent = proposedContent.replace("I prefer TypeScript for FUSE.", "I prefer JavaScript for FUSE.");
+    await writeMemoryFile(memoryRoot, "memory/preferences/engineering.md", currentContent);
+    const proposal = await createMemoryProposal({
+      operation: "UPDATE", targetPath: "memory/preferences/engineering.md", proposedContent,
+      rationale: "The user clarified their preference.", evidence: [], confidence: 0.9, dreamRunId: run.id
+    });
+    const review = await reviewProposalRoute(new Request(`${ORIGIN}/api/v1/memory/proposals/${proposal.id}/review`, {
+      method: "POST", headers: { origin: ORIGIN, host: "127.0.0.1:3210", "content-type": "application/json" }, body: JSON.stringify({ action: "approve" })
+    }), { params: Promise.resolve({ id: proposal.id }) });
+    expect(review.status).toBe(200);
+    const version = await db.memoryVersion.findFirstOrThrow({ where: { dreamRunId: run.id } });
+    expect(version.reason).toContain(`approved proposal ${proposal.id}`);
+    const detail = await getDreamRoute(new Request(`${ORIGIN}/api/v1/memory/dream/${run.id}`), { params: Promise.resolve({ id: run.id }) });
+    expect(await detail.json()).toMatchObject({ run: { versions: [{ id: version.id, dreamRunId: run.id, relativePath: "memory/preferences/engineering.md" }] } });
   });
 
   it("reuses an in-progress run for a duplicate window submission", async () => {

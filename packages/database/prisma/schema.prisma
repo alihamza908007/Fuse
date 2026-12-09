@@ -448,11 +448,14 @@ model MemoryVersion {
   snapshotPath String
   actor        String
   reason       String?
+  dreamRunId   String?
   createdAt    DateTime       @default(now())
   document     MemoryDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  dreamRun     DreamRun?      @relation(fields: [dreamRunId], references: [id], onDelete: SetNull)
 
   @@unique([documentId, version])
   @@index([createdAt])
+  @@index([dreamRunId, createdAt])
 }
 
 model MemoryProposal {
@@ -492,6 +495,8 @@ model DreamRun {
   createdAt        DateTime       @default(now())
   updatedAt        DateTime       @updatedAt
   proposals        MemoryProposal[]
+  conflicts        MemoryConflict[]
+  versions         MemoryVersion[]
 
   @@index([status, createdAt])
   @@index([createdAt])
@@ -515,9 +520,12 @@ model MemoryConflict {
   statements  Json
   status      MemoryConflictStatus @default(OPEN)
   resolution  String?
+  dreamRunId  String?
   createdAt   DateTime             @default(now())
   resolvedAt  DateTime?
+  dreamRun    DreamRun?            @relation(fields: [dreamRunId], references: [id], onDelete: SetNull)
 
   @@index([status, createdAt])
   @@index([topic, status])
+  @@index([dreamRunId, createdAt])
 }

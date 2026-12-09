@@ -110,7 +110,8 @@ export async function createMemoryProposal(input: MemoryProposalInput) {
       statements: [
         { proposalId: prior.id, content: prior.proposedContent, rationale: prior.rationale },
         { proposalId: proposal.id, content: proposal.proposedContent, rationale: proposal.rationale }
-      ] as never
+      ] as never,
+      dreamRunId: input.dreamRunId
     } });
   }
   return proposal;
@@ -132,7 +133,7 @@ export async function reviewMemoryProposal(root: string, proposalId: string, act
       const last = await db.memoryVersion.aggregate({ where: { documentId: existingDocument.id }, _max: { version: true } });
       const snapshotPath = `backups/versions/${proposal.targetPath}/${new Date().toISOString().replace(/[:.]/g, "-")}-${parsed.hash.slice(0, 12)}.md`;
       await writeMemoryFile(root, snapshotPath, source.content);
-      await db.memoryVersion.create({ data: { documentId: existingDocument.id, version: (last._max.version ?? 0) + 1, contentHash: parsed.hash, snapshotPath, actor: "user", reason: `archived by proposal ${proposal.id}` } });
+      await db.memoryVersion.create({ data: { documentId: existingDocument.id, version: (last._max.version ?? 0) + 1, contentHash: parsed.hash, snapshotPath, actor: "user", reason: `archived by proposal ${proposal.id}`, dreamRunId: proposal.dreamRunId } });
       const destination = `memory/archived/${path.basename(proposal.targetPath, ".md")}-${Date.now()}.md`;
       await writeMemoryFile(root, destination, source.content);
       await rename(sourcePath, await resolveInsideRoot(root, destination));
@@ -146,7 +147,16 @@ export async function reviewMemoryProposal(root: string, proposalId: string, act
       });
       if (proposal.operation === "CREATE" && exists) throw new Error("Cannot approve this create proposal because the target file already exists.");
       if (proposal.operation === "UPDATE" && !exists) throw new Error("Cannot approve this update proposal because the target file is missing.");
-      await writeMemoryFileVersioned({ root, relativePath: proposal.targetPath, content: proposal.proposedContent ?? "", actor: "user", reason: `approved proposal ${proposal.id}` });
+      const written = await writeMemoryFileVersioned({ root, relativePath: proposal.targetPath, content: proposal.proposedContent ?? "", actor: "user", reason: `approved proposal ${proposal.id}` });
+      if (proposal.dreamRunId && written.version !== null) {
+        const document = await db.memoryDocument.findUnique({ where: { relativePath: proposal.targetPath }, select: { id: true } });
+        if (document) {
+          await db.memoryVersion.update({
+            where: { documentId_version: { documentId: document.id, version: written.version } },
+            data: { dreamRunId: proposal.dreamRunId }
+          });
+        }
+      }
     }
   }
   return db.memoryProposal.update({ where: { id: proposalId }, data: { status: action === "approve" ? "APPROVED" : "REJECTED", reviewedAt: new Date() } });

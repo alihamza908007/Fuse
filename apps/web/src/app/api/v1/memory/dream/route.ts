@@ -45,6 +45,22 @@ function runSummary(run: {
   };
 }
 
+export async function GET(request: Request) {
+  const parsed = z.object({ limit: z.coerce.number().int().min(1).max(50).default(20) }).safeParse(Object.fromEntries(new URL(request.url).searchParams));
+  if (!parsed.success) return Response.json({ error: { code: "INVALID_QUERY", message: "Run history limit must be between 1 and 50." } }, { status: 422 });
+  const runs = await db.dreamRun.findMany({
+    orderBy: { createdAt: "desc" },
+    take: parsed.data.limit,
+    include: { _count: { select: { proposals: true, conflicts: true, versions: true } } }
+  });
+  return Response.json(runs.map((run) => ({
+    ...runSummary(run),
+    proposalCount: run._count.proposals,
+    conflictCount: run._count.conflicts,
+    versionCount: run._count.versions
+  })));
+}
+
 export async function POST(request: Request) {
   if (!isSameOriginMutation(request)) return Response.json({ error: { code: "CROSS_ORIGIN", message: "Cross-origin request denied." } }, { status: 403 });
   const body = Input.safeParse(await request.json().catch(() => null));

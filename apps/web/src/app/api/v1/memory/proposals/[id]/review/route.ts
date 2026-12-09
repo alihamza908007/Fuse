@@ -14,7 +14,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const { id } = await params;
   try {
     const result = await reviewMemoryProposal(loadEnv().FUSE_MEMORY_DIR, id, body.data.action);
-    await recordAuditEvent({ actor: "user", action: `memory_proposal_${body.data.action === "approve" ? "approved" : "rejected"}`, targetType: "memory_proposal", targetId: id });
+    await recordAuditEvent({ actor: "user", action: `memory_proposal_${body.data.action === "approve" ? "approved" : "rejected"}`, targetType: "memory_proposal", targetId: id, metadata: { dreamRunId: result.dreamRunId ?? null } });
     return Response.json(result);
   } catch (error) { return Response.json({ error: { code: "PROPOSAL_REVIEW_FAILED", message: error instanceof Error ? error.message : "Could not review memory proposal." } }, { status: 422 }); }
 }
