@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+**Status:** Complete — 2026-12-09 (Phase 3 durable tasks delivered through Task 18; live smoke verified and smoke data cleaned up).
+
 **Goal:** Make task work durable: create tasks from chat or the Task Center, execute them as checkpointed steps in the worker via pg-boss, recover after crashes, support pause/resume/cancel/retry, and write approved, checksummed artifacts inside a task sandbox.
 
 **Architecture:** pg-boss is the delivery layer for `task-execute` and `agent-run`; `public` tables remain the source of truth. A task is planned into sequential steps; each step is one `runAgentTurn`, fenced by `claimGeneration` and checkpointed. Artifacts are written through `@fuse/artifacts` under `FUSE_WORKSPACE_DIR/<taskId>/` behind a 24-hour approval grant.

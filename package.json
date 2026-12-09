@@ -27,6 +27,7 @@
     "db:deploy": "pnpm --filter @fuse/database migrate:deploy"
   },
   "dependencies": {
+    "@fuse/artifacts": "workspace:*",
     "@fuse/config": "workspace:*",
     "@fuse/database": "workspace:*",
     "@fuse/ollama": "workspace:*"

@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@fuse/artifacts':
+        specifier: workspace:*
+        version: link:packages/artifacts
       '@fuse/config':
         specifier: workspace:*
         version: link:packages/config
