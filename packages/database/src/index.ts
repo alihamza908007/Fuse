@@ -1,5 +1,20 @@
 export { Prisma, PrismaClient } from "@prisma/client";
-export type { ApprovedRoot, AuditEvent, WorkerHeartbeat } from "@prisma/client";
+export type {
+  AgentRun,
+  Approval,
+  Artifact,
+  ApprovedRoot,
+  AuditEvent,
+  Conversation,
+  ConversationTaskLink,
+  Message,
+  Task,
+  TaskCheckpoint,
+  TaskLog,
+  TaskStep,
+  ToolExecution,
+  WorkerHeartbeat
+} from "@prisma/client";
 export { checkDatabase } from "./health";
 export { createPrismaClient, db } from "./client";
 export {

@@ -118,6 +118,9 @@ importers:
       '@fuse/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@fuse/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@fuse/database':
         specifier: workspace:*
         version: link:../../packages/database
@@ -127,6 +130,9 @@ importers:
       '@fuse/ollama':
         specifier: workspace:*
         version: link:../../packages/ollama
+      '@fuse/tasks':
+        specifier: workspace:*
+        version: link:../../packages/tasks
       '@prisma/client':
         specifier: 6.19.3
         version: 6.19.3(prisma@6.19.3(typescript@5.9.3))(typescript@5.9.3)
@@ -307,6 +313,46 @@ importers:
       pg-boss:
         specifier: 12.41.0
         version: 12.41.0(@opentelemetry/api@1.10.0)
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: ^22.19.1
+        version: 22.20.7
+      typescript:
+        specifier: ^5.7.0
+        version: 5.9.3
+      vitest:
+        specifier: ^3.0.0
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.7)(lightningcss@1.33.0)
+
+  packages/tasks:
+    dependencies:
+      '@fuse/agent':
+        specifier: workspace:*
+        version: link:../agent
+      '@fuse/artifacts':
+        specifier: workspace:*
+        version: link:../artifacts
+      '@fuse/config':
+        specifier: workspace:*
+        version: link:../config
+      '@fuse/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@fuse/database':
+        specifier: workspace:*
+        version: link:../database
+      '@fuse/memory':
+        specifier: workspace:*
+        version: link:../memory
+      '@fuse/observability':
+        specifier: workspace:*
+        version: link:../observability
+      '@fuse/ollama':
+        specifier: workspace:*
+        version: link:../ollama
       zod:
         specifier: ^4.6.7
         version: 4.6.7

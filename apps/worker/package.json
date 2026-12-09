@@ -9,6 +9,8 @@
     "@fuse/database": "workspace:*",
     "@fuse/ollama": "workspace:*",
     "@fuse/config": "workspace:*",
+    "@fuse/contracts": "workspace:*",
+    "@fuse/tasks": "workspace:*",
     "@prisma/client": "6.19.3",
     "dotenv-cli": "11.0.0"
   },
