@@ -479,8 +479,20 @@ export async function saveConversationSummary(input: {
   return { content: summary.content, promptTokens: result.promptTokens ?? 0, completionTokens: result.completionTokens ?? 0 };
 }
 
-export async function recordAgentRunEvent(runId: string, type: string, data: Record<string, unknown>): Promise<number> {
+export async function recordAgentRunEvent(
+  runId: string,
+  type: string,
+  data: Record<string, unknown>,
+  claimGeneration?: number
+): Promise<number> {
   return db.$transaction(async (tx) => {
+    if (claimGeneration !== undefined) {
+      const fenced = await tx.agentRun.updateMany({
+        where: { id: runId, claimGeneration },
+        data: { heartbeatAt: new Date() }
+      });
+      if (fenced.count !== 1) throw new StaleClaimError();
+    }
     const run = await tx.agentRun.update({ where: { id: runId }, data: { eventSequence: { increment: 1 }, heartbeatAt: new Date() }, select: { eventSequence: true } });
     await tx.agentRunEvent.create({ data: { runId, sequence: run.eventSequence, type, data: data as Prisma.InputJsonValue } });
     return run.eventSequence;

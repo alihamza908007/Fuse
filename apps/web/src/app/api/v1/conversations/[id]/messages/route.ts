@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { db } from "@fuse/database";
+import { enqueueAgentRun } from "@fuse/queue";
 import { isSameOriginMutation } from "../../../../../../lib/local-origin";
+import { getBoss } from "../../../../../../lib/queue";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,5 +21,6 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     await tx.conversation.update({ where: { id }, data: { title: exists._count.messages === 0 ? body.data.content.slice(0, 72) : exists.title, updatedAt: new Date() } });
     return { userMessage, run };
   });
+  await enqueueAgentRun(await getBoss(), result.run.id).catch(() => undefined);
   return Response.json(result, { status: 202 });
 }

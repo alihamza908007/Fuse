@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { db } from "@fuse/database";
+import { enqueueAgentRun } from "@fuse/queue";
 import { isSameOriginMutation } from "../../../../../../lib/local-origin";
+import { getBoss } from "../../../../../../lib/queue";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -36,5 +38,6 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     return created;
   });
 
+  await enqueueAgentRun(await getBoss(), run.id).catch(() => undefined);
   return Response.json({ run }, { status: 202 });
 }

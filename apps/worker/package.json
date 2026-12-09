@@ -11,6 +11,8 @@
     "@fuse/config": "workspace:*",
     "@fuse/contracts": "workspace:*",
     "@fuse/tasks": "workspace:*",
+    "@fuse/queue": "workspace:*",
+    "pg-boss": "12.41.0",
     "@prisma/client": "6.19.3",
     "dotenv-cli": "11.0.0"
   },
