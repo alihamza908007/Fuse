@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { db } from "@fuse/database";
 import { isSameOriginMutation } from "../../../../../../lib/local-origin";
+import { enqueueAgentRunFromWeb } from "../../../../../../lib/queue";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,5 +20,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     await tx.conversation.update({ where: { id }, data: { title: exists._count.messages === 0 ? body.data.content.slice(0, 72) : exists.title, updatedAt: new Date() } });
     return { userMessage, run };
   });
-  return Response.json(result, { status: 202 });
+  try {
+    await enqueueAgentRunFromWeb(result.run.id);
+    return Response.json(result, { status: 202 });
+  } catch {
+    return Response.json({ ...result, queueWarning: "The worker queue is unavailable. This run will be retried automatically." }, { status: 202 });
+  }
 }

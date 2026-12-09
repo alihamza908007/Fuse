@@ -167,6 +167,22 @@ export default function ChatWorkspace() {
     setRunId(result.run.id);
   }
 
+  async function createTaskFromMessage(message: Message) {
+    if (!conversationId) return;
+    setNotice("");
+    const response = await fetch("/api/v1/tasks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ instruction: message.content, conversationId, sourceMessageId: message.id })
+    });
+    const body = await response.json().catch(() => null);
+    if (!response.ok && response.status !== 503) {
+      setNotice(body?.error?.message ?? "Could not create a task from this message.");
+      return;
+    }
+    setNotice("Task created. Track its progress in Task Center.");
+  }
+
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void sendMessage(); }
   }
@@ -188,7 +204,7 @@ export default function ChatWorkspace() {
           ))}
           {(search.trim() ? searchResults : conversations).length === 0 && <p className="empty-sidebar">{search.trim() ? "No matching conversations." : "Your conversations will appear here."}</p>}
         </nav>
-        <div className="side-links"><a className="setup-link" href="/command-center"><span>◉</span> Command Center</a><a className="setup-link" href="/memory"><span>◈</span> Memory</a><a className="setup-link" href="/setup"><span>⚙</span> Setup</a></div>
+        <div className="side-links"><a className="setup-link" href="/command-center"><span>◉</span> Command Center</a><a className="setup-link" href="/tasks"><span>↻</span> Tasks</a><a className="setup-link" href="/memory"><span>◈</span> Memory</a><a className="setup-link" href="/setup"><span>⚙</span> Setup</a></div>
       </aside>
 
       <section className="chat-panel">
@@ -213,9 +229,12 @@ export default function ChatWorkspace() {
                   <div className="message-body">
                     <div className="message-author">{message.role === "USER" ? "You" : "FUSE"}</div>
                     <div className="message-content">{message.role === "ASSISTANT" ? <MarkdownMessage content={message.content} /> : message.content}</div>
-                    {message.role === "ASSISTANT" && !busy && index === visibleMessages.length - 1 && (
-                      <button type="button" className="regenerate-button" onClick={() => void regenerate(message.id)}>↻ Regenerate</button>
-                    )}
+                    <div className="message-actions">
+                      <button type="button" className="regenerate-button" onClick={() => void createTaskFromMessage(message)}>Create task</button>
+                      {message.role === "ASSISTANT" && !busy && index === visibleMessages.length - 1 && (
+                        <button type="button" className="regenerate-button" onClick={() => void regenerate(message.id)}>↻ Regenerate</button>
+                      )}
+                    </div>
                   </div>
                 </article>
               ))}

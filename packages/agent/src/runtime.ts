@@ -24,6 +24,43 @@ const SECRET = "secret";
 
 export type AgentEventWriter = (type: string, data: Record<string, unknown>) => Promise<void>;
 export type AgentHistoryMessage = { id: string; role: "USER" | "ASSISTANT" | "SYSTEM"; content: string; createdAt: Date };
+export type AgentToolStatus = "completed" | "failed";
+export interface AgentToolResult {
+  name: string;
+  status: AgentToolStatus;
+  summary: string;
+}
+export interface AgentToolContext {
+  runId: string;
+  client: OllamaClient;
+  memoryRoot: string;
+  sourceText: string;
+  onEvent: AgentEventWriter;
+  metadata?: Record<string, unknown>;
+  signal: AbortSignal;
+}
+export interface AgentTool {
+  definition: OllamaToolDefinition;
+  schema: z.ZodType;
+  handler: (input: unknown, context: AgentToolContext) => Promise<{ value: unknown; summary: string; citations?: MemoryCitation[] }>;
+}
+
+export class AgentToolInterrupt extends Error {
+  readonly kind = "approval";
+
+  constructor(readonly approvalId: string, message: string) {
+    super(message);
+    this.name = "AgentToolInterrupt";
+  }
+}
+
+export class StaleClaimError extends Error {
+  constructor(message = "The worker no longer owns this claim.") {
+    super(message);
+    this.name = "StaleClaimError";
+  }
+}
+
 export interface AgentTurnInput {
   runId: string;
   conversationId: string;
@@ -34,6 +71,9 @@ export interface AgentTurnInput {
   client: OllamaClient;
   signal: AbortSignal;
   onEvent: AgentEventWriter;
+  extraTools?: AgentTool[];
+  excludeTools?: string[];
+  metadata?: Record<string, unknown>;
 }
 export interface AgentTurnResult {
   content: string;
@@ -41,15 +81,10 @@ export interface AgentTurnResult {
   completionTokens: number;
   citations: MemoryCitation[];
   toolCalls: number;
+  toolResults: AgentToolResult[];
 }
 
-type ToolContext = {
-  runId: string;
-  client: OllamaClient;
-  memoryRoot: string;
-  sourceText: string;
-  onEvent: AgentEventWriter;
-};
+type ToolContext = AgentToolContext;
 type ToolOutput = { value: unknown; summary: string; citations?: MemoryCitation[] };
 type RegisteredTool = {
   definition: OllamaToolDefinition;
@@ -262,12 +297,12 @@ function safeToolContent(value: unknown): string {
   return text.length > MAX_TOOL_OUTPUT_CHARS ? `${text.slice(0, MAX_TOOL_OUTPUT_CHARS)}\n[Tool result truncated.]` : text;
 }
 
-async function executeTool(call: ChatToolCall, registry: RegisteredTool[], context: ToolContext): Promise<{ name: string; message: ChatMessage; citations: MemoryCitation[] }> {
+async function executeTool(call: ChatToolCall, registry: RegisteredTool[], context: ToolContext): Promise<{ name: string; message: ChatMessage; citations: MemoryCitation[]; result: AgentToolResult }> {
   const name = call.function.name;
   const registered = registry.find((candidate) => candidate.definition.function.name === name);
   await context.onEvent("tool.started", { name });
   let output: ToolOutput;
-  let status = "completed";
+  let status: AgentToolStatus = "completed";
   try {
     if (!registered) throw new Error("This tool is not available in the current run.");
     const args = registered.schema.parse(parseArguments(call.function.arguments));
@@ -276,6 +311,7 @@ async function executeTool(call: ChatToolCall, registry: RegisteredTool[], conte
     await context.onEvent("tool.result", { name, summary: output.summary, status });
     for (const citation of output.citations ?? []) await context.onEvent("citation", citation as unknown as Record<string, unknown>);
   } catch (error) {
+    if (error instanceof AgentToolInterrupt) throw error;
     status = "failed";
     const message = error instanceof z.ZodError ? "The tool arguments did not match the required schema." : error instanceof Error ? error.message : "Tool execution failed.";
     output = { value: { error: message }, summary: message };
@@ -285,7 +321,8 @@ async function executeTool(call: ChatToolCall, registry: RegisteredTool[], conte
   return {
     name,
     message: { role: "tool", tool_name: name, content: safeToolContent(output.value) },
-    citations: output.citations ?? []
+    citations: output.citations ?? [],
+    result: { name, status, summary: output.summary }
   };
 }
 
@@ -330,12 +367,27 @@ export async function runAgentTurn(input: AgentTurnInput): Promise<AgentTurnResu
   ];
   await input.onEvent("context.built", { coreTokens: estimateTokens(core.text), retrievedChunks: citations.length, summaryIncluded: Boolean(summaryText), recentMessages: recent.length, truncated: core.truncated || historyMessages.length > recent.length, toolsEnabled: input.toolsEnabled });
 
-  const context: ToolContext = { runId: input.runId, client: input.client, memoryRoot: env.FUSE_MEMORY_DIR, sourceText: historyText, onEvent: input.onEvent };
-  const registry = input.toolsEnabled ? buildTools(context, (await getReadRoots()).length > 0) : [];
+  const context: ToolContext = {
+    runId: input.runId,
+    client: input.client,
+    memoryRoot: env.FUSE_MEMORY_DIR,
+    sourceText: historyText,
+    onEvent: input.onEvent,
+    signal: input.signal,
+    ...(input.metadata ? { metadata: input.metadata } : {})
+  };
+  const builtInTools = input.toolsEnabled ? buildTools(context, (await getReadRoots()).length > 0) : [];
+  const excluded = new Set(input.excludeTools ?? []);
+  const registry = input.toolsEnabled
+    ? [...builtInTools.filter((entry) => !excluded.has(entry.definition.function.name)), ...(input.extraTools ?? [])]
+    : [];
+  const names = registry.map((entry) => entry.definition.function.name);
+  if (new Set(names).size !== names.length) throw new Error("Agent tool names must be unique within a turn.");
   let tools: OllamaToolDefinition[] = registry.map((entry) => entry.definition);
   let promptTokens = plan.tokens;
   let completionTokens = 0;
   let toolCalls = 0;
+  const toolResults: AgentToolResult[] = [];
   let finalContent = "";
   const finalCitations = [...citations];
   const maxSteps = env.FUSE_MAX_AGENT_STEPS;
@@ -383,11 +435,12 @@ export async function runAgentTurn(input: AgentTurnInput): Promise<AgentTurnResu
       const execution = await executeTool(call, registry, context);
       messages.push(execution.message);
       finalCitations.push(...execution.citations);
+      toolResults.push(execution.result);
       toolCalls += 1;
     }
   }
   if (!finalContent.trim()) finalContent = "I couldn't complete that request within the available tool steps. Here's what I found so far.";
-  return { content: finalContent, promptTokens, completionTokens, citations: dedupeCitations(finalCitations), toolCalls };
+  return { content: finalContent, promptTokens, completionTokens, citations: dedupeCitations(finalCitations), toolCalls, toolResults };
 }
 
 function dedupeCitations(citations: MemoryCitation[]): MemoryCitation[] {
@@ -412,7 +465,7 @@ export async function proposeConversationMemories(input: {
   ], input.signal, { format: "json" });
   const extraction = z.object({ items: z.array(ProposalInput).max(5) }).parse(JSON.parse(result.content));
   let created = 0;
-  const context: ToolContext = { runId: input.runId, client: input.client, memoryRoot: loadEnv().FUSE_MEMORY_DIR, sourceText: transcript, onEvent: input.onEvent };
+  const context: ToolContext = { runId: input.runId, client: input.client, memoryRoot: loadEnv().FUSE_MEMORY_DIR, sourceText: transcript, onEvent: input.onEvent, signal: input.signal ?? new AbortController().signal };
   const proposalTool = buildTools(context, false).find((entry) => entry.definition.function.name === "propose_memory");
   if (!proposalTool) return 0;
   for (const candidate of extraction.items) {
@@ -446,9 +499,23 @@ export async function saveConversationSummary(input: {
   return { content: summary.content, promptTokens: result.promptTokens ?? 0, completionTokens: result.completionTokens ?? 0 };
 }
 
-export async function recordAgentRunEvent(runId: string, type: string, data: Record<string, unknown>): Promise<number> {
+export async function recordAgentRunEvent(
+  runId: string,
+  type: string,
+  data: Record<string, unknown>,
+  claim?: { workerId: string; generation: number }
+): Promise<number> {
   return db.$transaction(async (tx) => {
-    const run = await tx.agentRun.update({ where: { id: runId }, data: { eventSequence: { increment: 1 }, heartbeatAt: new Date() }, select: { eventSequence: true } });
+    if (claim) {
+      const fenced = await tx.agentRun.updateMany({
+        where: { id: runId, status: "RUNNING", workerId: claim.workerId, claimGeneration: claim.generation },
+        data: { eventSequence: { increment: 1 }, heartbeatAt: new Date() }
+      });
+      if (fenced.count !== 1) throw new StaleClaimError();
+    } else {
+      await tx.agentRun.update({ where: { id: runId }, data: { eventSequence: { increment: 1 }, heartbeatAt: new Date() } });
+    }
+    const run = await tx.agentRun.findUniqueOrThrow({ where: { id: runId }, select: { eventSequence: true } });
     await tx.agentRunEvent.create({ data: { runId, sequence: run.eventSequence, type, data: data as Prisma.InputJsonValue } });
     return run.eventSequence;
   });

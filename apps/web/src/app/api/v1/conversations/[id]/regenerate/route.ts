@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { db } from "@fuse/database";
 import { isSameOriginMutation } from "../../../../../../lib/local-origin";
+import { enqueueAgentRunFromWeb } from "../../../../../../lib/queue";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -36,5 +37,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     return created;
   });
 
-  return Response.json({ run }, { status: 202 });
+  try {
+    await enqueueAgentRunFromWeb(run.id);
+    return Response.json({ run }, { status: 202 });
+  } catch {
+    return Response.json({ run, queueWarning: "The worker queue is unavailable. This run will be retried automatically." }, { status: 202 });
+  }
 }

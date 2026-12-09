@@ -24,10 +24,12 @@
     "db:down": "docker compose --env-file .env -f infra/compose.yaml down",
     "db:migrate": "pnpm --filter @fuse/database migrate:dev",
     "db:migrate:create": "pnpm --filter @fuse/database migrate:create",
-    "db:deploy": "pnpm --filter @fuse/database migrate:deploy"
+    "db:deploy": "pnpm --filter @fuse/database migrate:deploy",
+    "artifact-retention": "dotenv -e .env -- tsx scripts/artifact-retention.ts"
   },
   "dependencies": {
     "@fuse/config": "workspace:*",
+    "@fuse/artifacts": "workspace:*",
     "@fuse/database": "workspace:*",
     "@fuse/ollama": "workspace:*"
   },
