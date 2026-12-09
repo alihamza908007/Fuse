@@ -7,7 +7,7 @@ export interface QueuePolicyOptions {
   retryBackoff: boolean;
   expireInSeconds: number;
   heartbeatSeconds: number;
-  deadLetter: string;
+  deadLetter?: string;
   notify: boolean;
 }
 
@@ -39,7 +39,6 @@ export const QUEUE_OPTIONS: Record<string, QueuePolicyOptions> = {
     retryBackoff: false,
     expireInSeconds: 900,
     heartbeatSeconds: 30,
-    deadLetter: QUEUE_NAMES.agentRunDlq,
     notify: true
   },
   [QUEUE_NAMES.taskExecuteDlq]: {
@@ -49,7 +48,6 @@ export const QUEUE_OPTIONS: Record<string, QueuePolicyOptions> = {
     retryBackoff: false,
     expireInSeconds: 900,
     heartbeatSeconds: 30,
-    deadLetter: QUEUE_NAMES.taskExecuteDlq,
     notify: true
   }
 };

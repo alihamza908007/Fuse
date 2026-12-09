@@ -34,7 +34,10 @@ export async function createBoss(options: BossOptions): Promise<PgBoss> {
 }
 
 export async function createQueues(boss: PgBoss): Promise<void> {
-  for (const name of Object.values(QUEUE_NAMES)) {
+  // Dead-letter queues are created first so queues can safely reference them.
+  const names = Object.values(QUEUE_NAMES);
+  const ordered = [...names.filter((name) => name.endsWith("-dlq")), ...names.filter((name) => !name.endsWith("-dlq"))];
+  for (const name of ordered) {
     const options = QUEUE_OPTIONS[name];
     if (options) await boss.createQueue(name, options as never);
   }
