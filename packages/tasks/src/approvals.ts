@@ -1,6 +1,7 @@
 import { db, type Approval, type Prisma } from "@fuse/database";
 import type { ApprovalKind } from "@fuse/contracts";
-import { appendTaskLog } from "./log";
+import { withClaim } from "./claim";
+import { appendTaskLog, appendTaskLogInTransaction } from "./log";
 
 export interface ApprovalValidity {
   status: string;
@@ -27,6 +28,7 @@ export async function findValidApproval(
 
 export interface RequestArtifactApprovalInput {
   taskId: string;
+  generation?: number | null;
   stepId?: string | null;
   requestedPaths: string[];
   ttlHours: number;
@@ -40,48 +42,53 @@ export interface RequestArtifactApprovalInput {
  */
 export async function requestArtifactApproval(input: RequestArtifactApprovalInput): Promise<Approval> {
   const now = input.now ?? new Date();
-  const pending = await db.approval.findFirst({
-    where: { taskId: input.taskId, kind: "ARTIFACT_WRITE", status: "PENDING" },
-    orderBy: { createdAt: "desc" }
-  });
-  if (pending) return pending;
+  const request = async (tx: Prisma.TransactionClient): Promise<Approval> => {
+    const pending = await tx.approval.findFirst({
+      where: { taskId: input.taskId, kind: "ARTIFACT_WRITE", status: "PENDING" },
+      orderBy: { createdAt: "desc" }
+    });
+    if (pending) return pending;
 
-  const expired = await db.approval.findFirst({
-    where: {
-      taskId: input.taskId,
-      kind: "ARTIFACT_WRITE",
-      status: "APPROVED",
-      expiresAt: { lt: now }
-    },
-    orderBy: { createdAt: "desc" }
-  });
+    const expired = await tx.approval.findFirst({
+      where: {
+        taskId: input.taskId,
+        kind: "ARTIFACT_WRITE",
+        status: "APPROVED",
+        expiresAt: { lt: now }
+      },
+      orderBy: { createdAt: "desc" }
+    });
 
-  const payload: Prisma.InputJsonValue = {
-    scope: "task-workspace",
-    directory: input.taskId,
-    requestedPaths: input.requestedPaths
+    const payload: Prisma.InputJsonValue = {
+      scope: "task-workspace",
+      directory: input.taskId,
+      requestedPaths: input.requestedPaths
+    };
+    const approval = await tx.approval.create({
+      data: {
+        kind: "ARTIFACT_WRITE",
+        status: "PENDING",
+        taskId: input.taskId,
+        stepId: input.stepId ?? null,
+        payload,
+        expiresAt: new Date(now.getTime() + input.ttlHours * 3_600_000),
+        renewedFromId: expired?.id ?? null
+      }
+    });
+    await appendTaskLogInTransaction(tx, input.taskId, {
+      level: "info",
+      type: "approval.requested",
+      message: "Artifact write requires approval.",
+      stepId: input.stepId ?? null,
+      data: { approvalId: approval.id, renewedFromId: approval.renewedFromId }
+    });
+    return approval;
   };
 
-  const approval = await db.approval.create({
-    data: {
-      kind: "ARTIFACT_WRITE",
-      status: "PENDING",
-      taskId: input.taskId,
-      stepId: input.stepId ?? null,
-      payload,
-      expiresAt: new Date(now.getTime() + input.ttlHours * 3_600_000),
-      renewedFromId: expired?.id ?? null
-    }
-  });
-
-  await appendTaskLog(input.taskId, null, {
-    level: "info",
-    type: "approval.requested",
-    message: "Artifact write requires approval.",
-    stepId: input.stepId ?? null,
-    data: { approvalId: approval.id, renewedFromId: approval.renewedFromId }
-  });
-  return approval;
+  if (input.generation === undefined || input.generation === null) {
+    return db.$transaction(request);
+  }
+  return withClaim(input.taskId, input.generation, request);
 }
 
 export interface DecideApprovalInput {

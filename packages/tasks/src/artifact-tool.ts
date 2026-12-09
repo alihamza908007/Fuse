@@ -1,10 +1,10 @@
 import * as z from "zod";
-import { type Prisma } from "@fuse/database";
 import type { AgentTool } from "@fuse/agent";
 import { AgentToolInterrupt } from "@fuse/agent";
 import { MAX_ARTIFACT_BYTES, normalizeRelativePath, sha256, writeArtifactFile } from "@fuse/artifacts";
 import { withClaim } from "./claim";
 import { findValidApproval, requestArtifactApproval } from "./approvals";
+import { appendTaskLogInTransaction } from "./log";
 
 export const WriteArtifactInputSchema = z.object({
   path: z.string().min(1).max(500),
@@ -64,6 +64,7 @@ export function createWriteArtifactTool(options: WriteArtifactToolOptions): Agen
       if (!approval) {
         const requested = await requestArtifactApproval({
           taskId: options.taskId,
+          generation: options.generation,
           stepId: options.stepId,
           requestedPaths: [relativePath],
           ttlHours: options.approvalTtlHours
@@ -71,19 +72,31 @@ export function createWriteArtifactTool(options: WriteArtifactToolOptions): Agen
         throw new AgentToolInterrupt(requested.id, "Artifact write requires approval.");
       }
 
-      const written = await writeArtifactFile({
-        workspaceRoot: options.workspaceRoot,
-        taskId: options.taskId,
-        relativePath,
-        content: input.content
-      });
       const mimeType = input.mimeType ?? "text/plain";
       const digest = sha256(input.content);
       const expiresAt =
         options.retentionDays > 0 ? new Date(Date.now() + options.retentionDays * 86_400_000) : null;
       const idempotencyKey = artifactIdempotencyKey(options.taskId, relativePath, digest);
 
-      await withClaim(options.taskId, options.generation, async (tx) => {
+      const written = await withClaim(options.taskId, options.generation, async (tx) => {
+        const currentApproval = await tx.approval.findFirst({
+          where: {
+            id: approval.id,
+            taskId: options.taskId,
+            kind: "ARTIFACT_WRITE",
+            status: "APPROVED",
+            OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
+          },
+          select: { id: true }
+        });
+        if (!currentApproval) throw new Error("Artifact approval is no longer valid. Request approval again.");
+
+        const written = await writeArtifactFile({
+          workspaceRoot: options.workspaceRoot,
+          taskId: options.taskId,
+          relativePath,
+          content: input.content
+        });
         await tx.artifact.upsert({
           where: { taskId_relativePath: { taskId: options.taskId, relativePath } },
           create: {
@@ -111,13 +124,14 @@ export function createWriteArtifactTool(options: WriteArtifactToolOptions): Agen
           },
           update: {}
         });
-        await appendLogInTx(tx, options.taskId, {
+        await appendTaskLogInTransaction(tx, options.taskId, {
           level: "info",
           type: "artifact.written",
           message: `Wrote ${relativePath} (${written.size} bytes).`,
           stepId: options.stepId,
           data: { path: relativePath, sha256: digest, size: written.size, created: written.created, idempotencyKey }
         });
+        return written;
       });
 
       return {
@@ -126,31 +140,4 @@ export function createWriteArtifactTool(options: WriteArtifactToolOptions): Agen
       };
     }
   };
-}
-
-interface TxLogEntry {
-  level: "info" | "warn" | "error";
-  type: string;
-  message: string;
-  stepId: string | null;
-  data?: Prisma.InputJsonValue;
-}
-
-async function appendLogInTx(tx: Prisma.TransactionClient, taskId: string, entry: TxLogEntry): Promise<void> {
-  const updated = await tx.task.update({
-    where: { id: taskId },
-    data: { logSequence: { increment: 1 } },
-    select: { logSequence: true }
-  });
-  await tx.taskLog.create({
-    data: {
-      taskId,
-      sequence: updated.logSequence,
-      stepId: entry.stepId,
-      level: entry.level,
-      type: entry.type,
-      message: entry.message,
-      data: entry.data
-    }
-  });
 }

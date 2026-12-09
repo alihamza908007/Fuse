@@ -73,6 +73,25 @@ describe("task service", () => {
     expect(await db.task.count()).toBe(1);
   });
 
+  it("recovers the existing task when identical idempotent requests race", async () => {
+    await seedPrimary();
+    const input = CreateTaskInputSchema.parse({ instruction: "once", idempotencyKey: "concurrent-key" });
+    let arrivals = 0;
+    let release!: () => void;
+    const barrier = new Promise<void>((resolve) => { release = resolve; });
+    const deps = {
+      inspectModel: async () => {
+        arrivals += 1;
+        if (arrivals === 2) release();
+        await barrier;
+        return { capabilities: ["tools"] };
+      }
+    };
+    const [first, second] = await Promise.all([createTask(input, deps), createTask(input, deps)]);
+    expect(first.id).toBe(second.id);
+    expect(await db.task.count()).toBe(1);
+  });
+
   it("freezes the source message when none is supplied", async () => {
     await seedPrimary();
     const conversation = await db.conversation.create({ data: {} });

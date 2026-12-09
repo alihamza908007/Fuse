@@ -12,6 +12,10 @@ export class TaskServiceError extends Error {
   }
 }
 
+function isUniqueConstraintError(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "P2002";
+}
+
 export interface CreateTaskDeps {
   inspectModel: (model: string) => Promise<{ capabilities: string[] }>;
   enqueue?: (taskId: string, priority: number) => Promise<unknown>;
@@ -83,24 +87,32 @@ export async function createTask(input: CreateTaskInput, deps: CreateTaskDeps): 
     throw new TaskServiceError(422, "SOURCE_MESSAGE_INVALID", "A source message requires a conversation.");
   }
 
-  const task = await db.$transaction(async (tx) => {
-    const created = await tx.task.create({
-      data: {
-        title: input.title ?? null,
-        instruction: input.instruction,
-        priority: input.priority,
-        idempotencyKey: input.idempotencyKey ?? null,
-        conversationId: input.conversationId ?? null,
-        sourceMessageId
-      }
-    });
-    if (input.conversationId) {
-      await tx.conversationTaskLink.create({
-        data: { conversationId: input.conversationId, taskId: created.id, messageId: sourceMessageId, relation: "ORIGIN" }
+  let task: Task;
+  try {
+    task = await db.$transaction(async (tx) => {
+      const created = await tx.task.create({
+        data: {
+          title: input.title ?? null,
+          instruction: input.instruction,
+          priority: input.priority,
+          idempotencyKey: input.idempotencyKey ?? null,
+          conversationId: input.conversationId ?? null,
+          sourceMessageId
+        }
       });
-    }
-    return created;
-  });
+      if (input.conversationId) {
+        await tx.conversationTaskLink.create({
+          data: { conversationId: input.conversationId, taskId: created.id, messageId: sourceMessageId, relation: "ORIGIN" }
+        });
+      }
+      return created;
+    });
+  } catch (error) {
+    if (!input.idempotencyKey || !isUniqueConstraintError(error)) throw error;
+    const existing = await db.task.findUnique({ where: { idempotencyKey: input.idempotencyKey } });
+    if (!existing) throw error;
+    return existing;
+  }
 
   if (deps.enqueue) {
     await deps.enqueue(task.id, task.priority).catch(() => undefined);

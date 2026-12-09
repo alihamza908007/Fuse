@@ -14,7 +14,7 @@ vi.mock("@fuse/memory", () => ({
   readMemoryFile: vi.fn().mockRejectedValue(Object.assign(new Error("missing"), { code: "ENOENT" })),
   parseMemoryMarkdown: vi.fn(),
   searchMemory: vi.fn().mockResolvedValue([]),
-  createMemoryProposal: vi.fn()
+  createMemoryProposal: vi.fn().mockResolvedValue({ id: "proposal-1", targetPath: "USER.md", operation: "UPDATE", status: "PENDING" })
 }));
 
 vi.mock("@fuse/database", () => ({
@@ -27,7 +27,7 @@ vi.mock("@fuse/database", () => ({
 }));
 
 import { db } from "@fuse/database";
-import { searchMemory } from "@fuse/memory";
+import { createMemoryProposal, readMemoryFile, searchMemory } from "@fuse/memory";
 import type { OllamaClient } from "@fuse/ollama";
 import { runAgentTurn, type AgentEventWriter, type AgentTurnInput, type AgentTool, AgentToolInterrupt } from "./runtime";
 
@@ -124,6 +124,30 @@ describe("runAgentTurn", () => {
     expect(events.some((event) => event.type === "tool.result")).toBe(true);
     const secondCall = chatStream.mock.calls[1]?.[0] as { messages: Array<{ role: string; tool_name?: string }> };
     expect(secondCall.messages.some((message) => message.role === "tool" && message.tool_name === "list_models")).toBe(true);
+  });
+
+  it("accepts the profile path and content for a memory proposal", async () => {
+    vi.mocked(createMemoryProposal).mockClear();
+    vi.mocked(readMemoryFile).mockImplementation(async (_root, relativePath) => {
+      if (relativePath === "USER.md") return { path: "USER.md", content: "# About the user\n", mtimeMs: Date.now() } as never;
+      throw Object.assign(new Error("missing"), { code: "ENOENT" });
+    });
+    const chatStream = vi
+      .fn()
+      .mockResolvedValueOnce({
+        content: "",
+        promptTokens: 5,
+        completionTokens: 2,
+        toolCalls: [{ function: { name: "propose_memory", arguments: { operation: "UPDATE", path: "identity/owner_profile.md", content: "Technical profile details.", rationale: "Save the user's profile.", evidence: ["Please save my profile"], confidence: 0.95 } } }]
+      })
+      .mockResolvedValueOnce({ content: "I created a profile proposal for review.", promptTokens: 6, completionTokens: 3, toolCalls: [] });
+    const result = await runAgentTurn(input(fakeClient({ chatStream }), {
+      toolsEnabled: true,
+      userMessage: "Please save my profile",
+      history: [{ id: "m1", role: "USER", content: "Please save my profile", createdAt: new Date() }]
+    }));
+    expect(result.toolResults[0]).toMatchObject({ name: "propose_memory", status: "completed" });
+    expect(createMemoryProposal).toHaveBeenCalledWith(expect.objectContaining({ operation: "UPDATE", targetPath: "USER.md", proposedContent: "Technical profile details." }));
   });
 
   it("surfaces retrieved memory citations", async () => {

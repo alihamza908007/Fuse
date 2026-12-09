@@ -5,7 +5,7 @@
 
 ## Delivered
 
-- Database: `Task`, `TaskStep`, `TaskCheckpoint`, `TaskLog`, `ConversationTaskLink`, `Artifact`, `Approval`, `ToolExecution` models plus `AgentRun.claimGeneration` / `Task.claimGeneration`; migration `20261208090431_durable_tasks` applied to the `fuse` and `fuse_test` databases (plus the `task_drift_check` follow-up migration).
+- Database: `Task`, `TaskStep`, `TaskCheckpoint`, `TaskLog`, `ConversationTaskLink`, `Artifact`, `Approval`, `ToolExecution` models plus `AgentRun.claimGeneration` / `Task.claimGeneration`; migrations `20261209090500_drift_cleanup` and `20261209091217_durable_tasks` applied to the `fuse` and `fuse_test` databases.
 - Contracts: task/approval/action schemas and types in `@fuse/contracts`.
 - Queue: `@fuse/queue` pg-boss client, queues `agent-run`, `task-execute`, `agent-run-dlq`, `task-execute-dlq`, enqueue helpers and policy configuration (dead-letter queues created before their sources).
 - Runtime: `runAgentTurn` accepts extra tools, tool results and approval interrupts; `recordAgentRunEvent` fences writes when a claim generation is supplied.
@@ -36,7 +36,7 @@
 
 ## Safeguards in force
 
-- Fencing: every claim increments `claimGeneration`; `withClaim` fences all handler writes; a lost claim writes nothing.
+- Fencing: every claim increments `claimGeneration`; `withClaim` fences approval requests, artifact file writes, and their database records; a stale claim creates no approval or artifact side effects.
 - Approvals: 24h TTL (configurable `FUSE_APPROVAL_TTL_HOURS`); an expired approval fails the task and never allows a silent reuse; Retry requires a fresh approval before the protected operation.
 
 ## Limitations
@@ -55,3 +55,11 @@ pnpm build
 pnpm tsx scripts/artifact-retention.ts   # dry run
 npx vitest run scripts/artifact-retention.test.ts
 ```
+
+## Phase 3 review follow-up (2026-12-09)
+
+- Corrected the applied migration names above to match the database migration history.
+- Fenced approval-request side effects and moved artifact file writes behind the claim-generation check. Stale workers now create neither approval records/logs nor artifact files/records.
+- Made concurrent task creation with the same idempotency key recover the winning task instead of returning a unique-constraint error.
+- Fixed profile proposals: `identity/owner_profile.md` maps to the canonical `USER.md`, proposal argument guidance requires content for create/update, and schema failures now include field-level messages so the model can recover.
+- Regression verification: `pnpm typecheck` passed; `packages/agent/src/runtime.test.ts` passed (8 tests); focused integration suites for artifact writes and task creation passed against `fuse_test` (17 tests).

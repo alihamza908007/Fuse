@@ -93,5 +93,17 @@ describe("write_artifact tool", () => {
     expect(await db.artifact.count({ where: { taskId: task.id } })).toBe(0);
     expect(await db.toolExecution.count({ where: { taskId: task.id } })).toBe(0);
     expect(await db.taskLog.count({ where: { taskId: task.id, type: "artifact.written" } })).toBe(0);
+    await expect(fs.stat(path.join(workspaceRoot, task.id, "pong.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("does not request approval when the claim is stale", async () => {
+    const { task, step, generation } = await createTaskWithApproval("none");
+    await db.task.update({ where: { id: task.id }, data: { heartbeatAt: new Date(Date.now() - 60_000) } });
+    await claimTask(task.id, "worker-b", 30_000);
+    const tool = createWriteArtifactTool({ taskId: task.id, stepId: step.id, generation, workspaceRoot, retentionDays: 30, approvalTtlHours: 24 });
+    await expect(tool.handler({ path: "pong.txt", content: "pong" }, {} as never)).rejects.toThrow();
+    expect(await db.approval.count({ where: { taskId: task.id } })).toBe(0);
+    expect(await db.taskLog.count({ where: { taskId: task.id, type: "approval.requested" } })).toBe(0);
+    await expect(fs.stat(path.join(workspaceRoot, task.id, "pong.txt"))).rejects.toMatchObject({ code: "ENOENT" });
   });
 });

@@ -144,10 +144,11 @@ function buildTools(context: ToolContext, includeWorkspaceTools: boolean): Regis
       const citations = await searchMemory(parsed.query, { limit: parsed.limit ?? 5, tokenBudget: 1_000, runId: ctx.runId });
       return { value: citations.map(({ score: _score, ...citation }) => citation), summary: `Found ${citations.length} memory citation${citations.length === 1 ? "" : "s"}.`, citations };
     }),
-    tool("propose_memory", "Propose a memory create, update or archive operation for user review. This tool never writes a memory file.", objectSchema({ operation: { type: "string", enum: ["CREATE", "UPDATE", "ARCHIVE"] }, path: filePathProperty, content: stringProperty, rationale: stringProperty, evidence: { type: "array", items: stringProperty }, confidence: { type: "number", minimum: 0, maximum: 1 }, importance: { type: "number", minimum: 0, maximum: 1 } }, ["operation", "path", "rationale", "evidence", "confidence"]), ProposalInput, async (input, ctx) => {
+    tool("propose_memory", "Propose a memory create, update or archive operation for user review. This tool never writes a memory file. Put the user's persistent profile in USER.md; identity/owner_profile.md is accepted as an alias. For CREATE and UPDATE, include non-empty content.", objectSchema({ operation: { type: "string", enum: ["CREATE", "UPDATE", "ARCHIVE"] }, path: filePathProperty, content: { ...stringProperty, description: "Required for CREATE and UPDATE; omit for ARCHIVE." }, rationale: stringProperty, evidence: { type: "array", items: stringProperty }, confidence: { type: "number", minimum: 0, maximum: 1 }, importance: { type: "number", minimum: 0, maximum: 1 } }, ["operation", "path", "rationale", "evidence", "confidence"]), ProposalInput, async (input, ctx) => {
       const proposal = ProposalInput.parse(input);
-      const normalized = proposal.path.replace(/\\/g, "/");
-      if (!/^(memory\/(daily|projects|decisions|preferences)|knowledge\/(topics|people|references))\/[A-Za-z0-9._-]+\.md$/.test(normalized)) throw new Error("Memory proposals must target a supported memory or knowledge folder.");
+      const suppliedPath = proposal.path.replace(/\\/g, "/");
+      const normalized = suppliedPath === "identity/owner_profile.md" ? "USER.md" : suppliedPath;
+      if (normalized !== "USER.md" && !/^(memory\/(daily|projects|decisions|preferences)|knowledge\/(topics|people|references))\/[A-Za-z0-9._-]+\.md$/.test(normalized)) throw new Error("Memory proposals must target USER.md or a supported memory or knowledge folder.");
       if (!proposal.evidence.every((quote) => ctx.sourceText.includes(quote))) throw new Error("Each evidence quote must appear verbatim in the current conversation.");
       const operation = proposal.operation;
       const content = operation === "ARCHIVE" ? undefined : proposal.content;
@@ -305,7 +306,9 @@ async function executeTool(call: ChatToolCall, registry: RegisteredTool[], conte
   } catch (error) {
     if (error instanceof AgentToolInterrupt) throw error;
     status = "failed";
-    const message = error instanceof z.ZodError ? "The tool arguments did not match the required schema." : error instanceof Error ? error.message : "Tool execution failed.";
+    const message = error instanceof z.ZodError
+      ? `Invalid tool arguments: ${error.issues.map((issue) => `${issue.path.join(".") || "arguments"}: ${issue.message}`).join("; ")}`
+      : error instanceof Error ? error.message : "Tool execution failed.";
     output = { value: { error: message }, summary: message };
     await db.auditEvent.create({ data: { actor: "agent", action: "tool_failed", targetType: "agent_tool", targetId: name, metadata: { runId: context.runId } } }).catch(() => undefined);
     await context.onEvent("tool.result", { name, summary: message, status });

@@ -102,6 +102,19 @@ enum MemoryConflictStatus {
   RESOLVED
 }
 
+enum DreamRunStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum DreamRunTrigger {
+  MANUAL
+  SCHEDULED
+}
+
 enum TaskStatus {
   PENDING
   RUNNING
@@ -454,11 +467,33 @@ model MemoryProposal {
   sensitivity    MemorySensitivity     @default(NORMAL)
   status         MemoryProposalStatus  @default(PENDING)
   sourceRunId    String?
+  dreamRunId     String?
   createdAt      DateTime              @default(now())
   reviewedAt     DateTime?
+  dreamRun       DreamRun?             @relation(fields: [dreamRunId], references: [id], onDelete: SetNull)
 
   @@index([status, createdAt])
   @@index([targetPath, status])
+}
+
+model DreamRun {
+  id               String         @id @default(cuid())
+  status           DreamRunStatus @default(QUEUED)
+  trigger          DreamRunTrigger @default(MANUAL)
+  windowStart      DateTime
+  windowEnd        DateTime
+  summary          String?        @db.Text
+  statistics       Json?
+  error            String?        @db.Text
+  rollbackManifest Json?
+  startedAt        DateTime?
+  completedAt      DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  proposals        MemoryProposal[]
+
+  @@index([status, createdAt])
+  @@index([createdAt])
 }
 
 model MemoryRetrievalLog {
