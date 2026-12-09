@@ -26,7 +26,7 @@ export default function CommandCenter() {
     ["Memory directory", status.memoryReady], ["Workspace", status.workspaceReady]
   ] as const : [];
   return <main className="command-page">
-    <header className="memory-header"><a href="/" className="setup-brand"><span>F</span> FUSE</a><div><a href="/">Chat</a><a href="/memory">Memory</a><a href="/setup">Setup</a></div></header>
+    <header className="memory-header"><a href="/" className="setup-brand"><span>F</span> FUSE</a><div><a href="/">Chat</a><a href="/tasks">Tasks</a><a href="/memory">Memory</a><a href="/setup">Setup</a></div></header>
     <section className="command-content"><p className="setup-eyebrow">SYSTEM OVERVIEW</p><h1>Command Center</h1><p className="command-intro">Live local service status and recent FUSE activity.</p>
       {error && <p className="setup-alert" role="alert">{error}</p>}
       {!status && !error && <p className="setup-status" role="status">Loading system status…</p>}

@@ -26,3 +26,16 @@ test("memory explorer renders the canonical file workspace", async ({ page }) =>
   await expect(page.getByRole("heading", { name: "Memory", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Reindex memory" })).toBeVisible();
 });
+
+test("task center renders durable work lanes", async ({ page }) => {
+  await page.goto("/tasks");
+  await expect(page.getByRole("heading", { name: "Tasks", exact: true })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Task instruction" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Pending/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Expired artifacts" })).toBeVisible();
+});
+
+test("chat links to the task center", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("link", { name: /Tasks/ })).toHaveAttribute("href", "/tasks");
+});

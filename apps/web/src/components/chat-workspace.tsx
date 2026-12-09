@@ -21,6 +21,10 @@ export default function ChatWorkspace() {
   const [streamText, setStreamText] = useState("");
   const [activity, setActivity] = useState("");
   const [ollamaOnline, setOllamaOnline] = useState<boolean | null>(null);
+  const [taskOpen, setTaskOpen] = useState(false);
+  const [taskInstruction, setTaskInstruction] = useState("");
+  const [taskNotice, setTaskNotice] = useState("");
+  const [taskCreating, setTaskCreating] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const refreshConversations = useCallback(async () => {
@@ -167,6 +171,36 @@ export default function ChatWorkspace() {
     setRunId(result.run.id);
   }
 
+  async function startTask(event: FormEvent) {
+    event.preventDefault();
+    const instruction = taskInstruction.trim();
+    if (!instruction || !conversationId || taskCreating) return;
+    setTaskCreating(true);
+    setTaskNotice("");
+    try {
+      const lastMessage = [...messages].reverse().find((message) => message.role !== "SYSTEM");
+      const response = await fetch("/api/v1/tasks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          instruction,
+          conversationId,
+          ...(lastMessage ? { sourceMessageId: lastMessage.id } : {})
+        })
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) {
+        setTaskNotice(body?.error?.message ?? "Could not start the task.");
+        return;
+      }
+      setTaskOpen(false);
+      setTaskInstruction("");
+      window.location.href = "/tasks";
+    } finally {
+      setTaskCreating(false);
+    }
+  }
+
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void sendMessage(); }
   }
@@ -188,14 +222,41 @@ export default function ChatWorkspace() {
           ))}
           {(search.trim() ? searchResults : conversations).length === 0 && <p className="empty-sidebar">{search.trim() ? "No matching conversations." : "Your conversations will appear here."}</p>}
         </nav>
-        <div className="side-links"><a className="setup-link" href="/command-center"><span>◉</span> Command Center</a><a className="setup-link" href="/memory"><span>◈</span> Memory</a><a className="setup-link" href="/setup"><span>⚙</span> Setup</a></div>
+        <div className="side-links"><a className="setup-link" href="/tasks"><span>▤</span> Tasks</a><a className="setup-link" href="/command-center"><span>◉</span> Command Center</a><a className="setup-link" href="/memory"><span>◈</span> Memory</a><a className="setup-link" href="/setup"><span>⚙</span> Setup</a></div>
       </aside>
 
       <section className="chat-panel">
         <header className="chat-header">
           <div><div className="eyebrow">PERSONAL WORKSPACE</div><h1>{conversationId ? conversations.find((item) => item.id === conversationId)?.title ?? "Conversation" : "A little more continuity."}</h1></div>
-          <div className={`local-badge ${ollamaOnline === false ? "offline" : ""}`}><span /> {ollamaOnline === null ? "Checking local service" : ollamaOnline ? "Ollama connected" : "Ollama offline"}</div>
+          <div className="chat-header-actions">
+            {conversationId && messages.length > 0 && (
+              <button type="button" className="subtle-button" onClick={() => { setTaskOpen((open) => !open); setTaskNotice(""); }}>
+                ▤ Start task
+              </button>
+            )}
+            <div className={`local-badge ${ollamaOnline === false ? "offline" : ""}`}><span /> {ollamaOnline === null ? "Checking local service" : ollamaOnline ? "Ollama connected" : "Ollama offline"}</div>
+          </div>
         </header>
+        {taskOpen && (
+          <form className="task-spawn" onSubmit={startTask}>
+            <p className="setup-eyebrow">DURABLE TASK</p>
+            <p>Turn this conversation into a background task. FUSE freezes the context at the latest message and runs it step by step.</p>
+            <textarea
+              aria-label="Task instruction"
+              placeholder="What should FUSE do with this conversation? e.g. Write the agreed plan to plan.md"
+              value={taskInstruction}
+              onChange={(event) => setTaskInstruction(event.target.value)}
+              rows={2}
+            />
+            {taskNotice && <p className="notice" role="alert">{taskNotice}</p>}
+            <div className="task-spawn-actions">
+              <button type="button" className="subtle-button" onClick={() => setTaskOpen(false)}>Cancel</button>
+              <button type="submit" className="task-primary" disabled={!taskInstruction.trim() || taskCreating}>
+                {taskCreating ? "Starting…" : "Start task"}
+              </button>
+            </div>
+          </form>
+        )}
         <div className="message-scroll" aria-live="polite">
           {messages.length === 0 ? (
             <div className="welcome">

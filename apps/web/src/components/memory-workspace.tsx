@@ -120,7 +120,7 @@ export default function MemoryWorkspace() {
 
   return (
     <main className="memory-page">
-      <header className="memory-header"><a href="/" className="setup-brand"><span>F</span> FUSE</a><div><a href="/">Workspace</a><a href="/setup">Setup</a></div></header>
+      <header className="memory-header"><a href="/" className="setup-brand"><span>F</span> FUSE</a><div><a href="/">Workspace</a><a href="/tasks">Tasks</a><a href="/setup">Setup</a></div></header>
       <div className="memory-heading"><div><p className="setup-eyebrow">CANONICAL MARKDOWN · LOCAL INDEX</p><h1>Memory</h1><p>Files remain readable on disk. Search results include the source file and line range.</p></div><button className="primary-button" onClick={() => void reindex()} disabled={busy}>Reindex memory</button></div>
       {(error || notice) && <div className={error ? "memory-alert" : "memory-notice"} role={error ? "alert" : "status"}>{error || notice}</div>}
       <div className="memory-grid">
