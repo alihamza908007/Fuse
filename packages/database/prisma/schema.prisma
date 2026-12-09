@@ -478,6 +478,7 @@ model MemoryProposal {
 
 model DreamRun {
   id               String         @id @default(cuid())
+  activeKey        String?        @unique
   status           DreamRunStatus @default(QUEUED)
   trigger          DreamRunTrigger @default(MANUAL)
   windowStart      DateTime

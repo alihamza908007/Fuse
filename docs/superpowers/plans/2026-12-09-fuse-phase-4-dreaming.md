@@ -1,6 +1,6 @@
 # FUSE Phase 4 — Dreaming Implementation Plan
 
-**Status:** In progress — 2026-12-09. The first additive schema slice is implemented; service, API, and queue work remain.
+**Status:** In progress — 2026-12-09. The manual run, proposal, and status API slice is implemented and verified on `fuse_test`; inspection UI, rollback, and scheduling remain.
 
 **Goal:** Add scheduled and manual memory consolidation that reviews recent activity and daily notes, produces traceable proposals for review, detects duplicates and conflicts, and supports inspection and rollback without silently rewriting original history.
 
@@ -13,10 +13,12 @@
 ### 1. Manual dream-run foundation (first implementation slice)
 
 - [x] Add `DreamRun` persistence with status, trigger, start/finish timestamps, summary/statistics, error, and a JSON rollback manifest; link generated proposals to their run. Migration `20261209093000_memory_dream_runs` is applied and verified on `fuse_test`; it has not been applied to `fuse`.
-- [ ] Add a memory package service that accepts a bounded date window, reads eligible daily notes and recent activity, calls the configured memory model, validates structured results, deduplicates against pending proposals and current document hashes, and records conflicts for incompatible proposals.
-- [ ] Generate only pending `MemoryProposal` rows. Do not write, archive, or delete canonical memory files during consolidation. Preserve source paths and evidence in each proposal.
-- [ ] Add a manual `POST /api/v1/memory/dream` endpoint with origin protection, validation, and duplicate-run protection; expose run status and summary through a `GET` route.
-- [ ] Add focused package and API tests for successful proposals, malformed model output, duplicate suppression, conflict creation, source evidence, and failures. Use mocked Ollama and database dependencies where practical.
+- [x] Add a memory package service that accepts a bounded date window, reads eligible daily notes and recent user activity, calls the configured local MEMORY model, validates structured results, deduplicates against pending proposals and current document hashes, and records conflicts for incompatible proposals.
+- [x] Generate only pending `MemoryProposal` rows. The dream service does not write, archive, or delete canonical memory files. Preserve source paths and evidence in each proposal.
+- [x] Add a manual `POST /api/v1/memory/dream` endpoint with origin protection, date-window validation, active-run duplicate protection, and a `GET /api/v1/memory/dream/[id]` status/summary route.
+- [x] Add focused package and API tests for proposal creation, malformed model output, duplicate suppression, conflict creation, source evidence, window bounds, cross-origin rejection, pending-only behavior, status lookup, and duplicate submissions.
+
+The follow-up migration `20261209113000_dream_run_active_key` adds a unique nullable active key for in-flight manual-run deduplication. Both Phase 4 migrations are applied to `fuse_test`; neither has been applied to `fuse`.
 
 ### 2. Run inspection and controlled review
 
@@ -56,4 +58,4 @@
 
 ## Immediate next task
 
-Continue delivery sequence 1 by implementing the deterministic memory-dream service interface and applying the additive migration to `fuse_test` before the manual API work. Keep the first slice manual; add scheduling only after its persistence and review flow are proven.
+Continue with delivery sequence 2: add dream-run history/detail presentation in Memory Explorer and attribute proposal review/version events to their originating run. Keep scheduling deferred until rollback and review flows are proven.

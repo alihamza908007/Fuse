@@ -15,6 +15,7 @@ export interface MemoryProposalInput {
   importance?: number;
   sensitivity?: "NORMAL" | "PRIVATE" | "SECRET";
   sourceRunId?: string;
+  dreamRunId?: string;
 }
 
 function validateRelativePath(relativePath: string): string {
@@ -99,7 +100,8 @@ export async function createMemoryProposal(input: MemoryProposalInput) {
     confidence: Math.max(0, Math.min(1, input.confidence)),
     importance: Math.max(0, Math.min(1, input.importance ?? 0.5)),
     sensitivity: input.sensitivity ?? "NORMAL",
-    sourceRunId: input.sourceRunId
+    sourceRunId: input.sourceRunId,
+    dreamRunId: input.dreamRunId
   } });
   if (prior && prior.proposedContent !== proposal.proposedContent) {
     await db.memoryConflict.create({ data: {
