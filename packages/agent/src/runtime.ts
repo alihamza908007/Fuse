@@ -34,6 +34,9 @@ export interface AgentTurnInput {
   client: OllamaClient;
   signal: AbortSignal;
   onEvent: AgentEventWriter;
+  extraTools?: AgentTool[];
+  excludeTools?: string[];
+  metadata?: Record<string, unknown>;
 }
 export interface AgentTurnResult {
   content: string;
@@ -41,21 +44,45 @@ export interface AgentTurnResult {
   completionTokens: number;
   citations: MemoryCitation[];
   toolCalls: number;
+  toolResults: AgentToolResult[];
 }
 
-type ToolContext = {
+export type AgentToolContext = {
   runId: string;
   client: OllamaClient;
   memoryRoot: string;
   sourceText: string;
   onEvent: AgentEventWriter;
+  metadata?: Record<string, unknown>;
 };
-type ToolOutput = { value: unknown; summary: string; citations?: MemoryCitation[] };
-type RegisteredTool = {
+type ToolContext = AgentToolContext;
+export type AgentToolOutput = { value: unknown; summary: string; citations?: MemoryCitation[] };
+type ToolOutput = AgentToolOutput;
+export type AgentTool = {
   definition: OllamaToolDefinition;
   schema: z.ZodType;
-  handler: (input: unknown, context: ToolContext) => Promise<ToolOutput>;
+  handler: (input: unknown, context: AgentToolContext) => Promise<ToolOutput>;
 };
+type RegisteredTool = AgentTool;
+
+export type AgentToolResult = { name: string; status: "completed" | "failed"; summary: string };
+
+/** Thrown by a tool that needs explicit user approval before it may proceed. */
+export class AgentToolInterrupt extends Error {
+  readonly kind = "approval";
+  constructor(readonly approvalId: string, message: string) {
+    super(message);
+    this.name = "AgentToolInterrupt";
+  }
+}
+
+/** Thrown when a worker no longer owns the claim it is trying to write under. */
+export class StaleClaimError extends Error {
+  constructor(message = "This worker no longer owns the task.") {
+    super(message);
+    this.name = "StaleClaimError";
+  }
+}
 
 const ReadMemoryInput = z.object({ path: z.string().min(1).max(500) });
 const SearchMemoryInput = z.object({ query: z.string().trim().min(1).max(1_000), limit: z.number().int().min(1).max(8).optional() });
@@ -262,12 +289,12 @@ function safeToolContent(value: unknown): string {
   return text.length > MAX_TOOL_OUTPUT_CHARS ? `${text.slice(0, MAX_TOOL_OUTPUT_CHARS)}\n[Tool result truncated.]` : text;
 }
 
-async function executeTool(call: ChatToolCall, registry: RegisteredTool[], context: ToolContext): Promise<{ name: string; message: ChatMessage; citations: MemoryCitation[] }> {
+async function executeTool(call: ChatToolCall, registry: RegisteredTool[], context: ToolContext): Promise<{ name: string; message: ChatMessage; citations: MemoryCitation[]; result: AgentToolResult }> {
   const name = call.function.name;
   const registered = registry.find((candidate) => candidate.definition.function.name === name);
   await context.onEvent("tool.started", { name });
   let output: ToolOutput;
-  let status = "completed";
+  let status: "completed" | "failed" = "completed";
   try {
     if (!registered) throw new Error("This tool is not available in the current run.");
     const args = registered.schema.parse(parseArguments(call.function.arguments));
@@ -276,6 +303,7 @@ async function executeTool(call: ChatToolCall, registry: RegisteredTool[], conte
     await context.onEvent("tool.result", { name, summary: output.summary, status });
     for (const citation of output.citations ?? []) await context.onEvent("citation", citation as unknown as Record<string, unknown>);
   } catch (error) {
+    if (error instanceof AgentToolInterrupt) throw error;
     status = "failed";
     const message = error instanceof z.ZodError ? "The tool arguments did not match the required schema." : error instanceof Error ? error.message : "Tool execution failed.";
     output = { value: { error: message }, summary: message };
@@ -285,7 +313,8 @@ async function executeTool(call: ChatToolCall, registry: RegisteredTool[], conte
   return {
     name,
     message: { role: "tool", tool_name: name, content: safeToolContent(output.value) },
-    citations: output.citations ?? []
+    citations: output.citations ?? [],
+    result: { name, status, summary: output.summary }
   };
 }
 
@@ -330,14 +359,17 @@ export async function runAgentTurn(input: AgentTurnInput): Promise<AgentTurnResu
   ];
   await input.onEvent("context.built", { coreTokens: estimateTokens(core.text), retrievedChunks: citations.length, summaryIncluded: Boolean(summaryText), recentMessages: recent.length, truncated: core.truncated || historyMessages.length > recent.length, toolsEnabled: input.toolsEnabled });
 
-  const context: ToolContext = { runId: input.runId, client: input.client, memoryRoot: env.FUSE_MEMORY_DIR, sourceText: historyText, onEvent: input.onEvent };
-  const registry = input.toolsEnabled ? buildTools(context, (await getReadRoots()).length > 0) : [];
+  const context: ToolContext = { runId: input.runId, client: input.client, memoryRoot: env.FUSE_MEMORY_DIR, sourceText: historyText, onEvent: input.onEvent, metadata: input.metadata };
+  const builtIns = input.toolsEnabled ? buildTools(context, (await getReadRoots()).length > 0) : [];
+  const excluded = new Set(input.excludeTools ?? []);
+  const registry = [...builtIns, ...(input.toolsEnabled ? input.extraTools ?? [] : [])].filter((entry) => !excluded.has(entry.definition.function.name));
   let tools: OllamaToolDefinition[] = registry.map((entry) => entry.definition);
   let promptTokens = plan.tokens;
   let completionTokens = 0;
   let toolCalls = 0;
   let finalContent = "";
   const finalCitations = [...citations];
+  const toolResults: AgentToolResult[] = [];
   const maxSteps = env.FUSE_MAX_AGENT_STEPS;
 
   for (let step = 0; step <= maxSteps; step += 1) {
@@ -383,11 +415,12 @@ export async function runAgentTurn(input: AgentTurnInput): Promise<AgentTurnResu
       const execution = await executeTool(call, registry, context);
       messages.push(execution.message);
       finalCitations.push(...execution.citations);
+      toolResults.push(execution.result);
       toolCalls += 1;
     }
   }
   if (!finalContent.trim()) finalContent = "I couldn't complete that request within the available tool steps. Here's what I found so far.";
-  return { content: finalContent, promptTokens, completionTokens, citations: dedupeCitations(finalCitations), toolCalls };
+  return { content: finalContent, promptTokens, completionTokens, citations: dedupeCitations(finalCitations), toolCalls, toolResults };
 }
 
 function dedupeCitations(citations: MemoryCitation[]): MemoryCitation[] {

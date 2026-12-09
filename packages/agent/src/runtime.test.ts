@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as z from "zod";
 
 vi.mock("@fuse/config", () => ({
   loadEnv: () => ({
@@ -28,7 +29,7 @@ vi.mock("@fuse/database", () => ({
 import { db } from "@fuse/database";
 import { searchMemory } from "@fuse/memory";
 import type { OllamaClient } from "@fuse/ollama";
-import { runAgentTurn, type AgentEventWriter, type AgentTurnInput } from "./runtime";
+import { runAgentTurn, type AgentEventWriter, type AgentTurnInput, type AgentTool, AgentToolInterrupt } from "./runtime";
 
 type CapturedEvent = { type: string; data: Record<string, unknown> };
 
@@ -142,5 +143,58 @@ describe("runAgentTurn", () => {
 
     expect(result.citations).toHaveLength(1);
     expect(result.citations[0]?.path).toBe("memory/daily/2026-12-07.md");
+  });
+
+  it("exposes an injected tool and records its result", async () => {
+    const extra: AgentTool = {
+      definition: { type: "function", function: { name: "custom", description: "x", parameters: { type: "object", properties: {}, required: [] } } },
+      schema: z.object({}),
+      handler: vi.fn().mockResolvedValue({ value: { ok: true }, summary: "ok" })
+    };
+    const chatStream = vi
+      .fn()
+      .mockResolvedValueOnce({ content: "", promptTokens: 1, completionTokens: 1, toolCalls: [{ function: { name: "custom", arguments: {} } }] })
+      .mockResolvedValueOnce({ content: "done", promptTokens: 1, completionTokens: 1, toolCalls: [] });
+    const result = await runAgentTurn(input(fakeClient({ chatStream }), { toolsEnabled: true, extraTools: [extra] }));
+    expect(extra.handler).toHaveBeenCalled();
+    expect(result.toolResults).toEqual([{ name: "custom", status: "completed", summary: "ok" }]);
+  });
+
+  it("excludes a built-in tool", async () => {
+    const chatStream = vi.fn().mockResolvedValue({ content: "done", promptTokens: 1, completionTokens: 1, toolCalls: [] });
+    await runAgentTurn(input(fakeClient({ chatStream }), { toolsEnabled: true, excludeTools: ["propose_memory"] }));
+    const tools = (chatStream.mock.calls[0]?.[0] as { tools: Array<{ function: { name: string } }> }).tools;
+    expect(tools.map((tool) => tool.function.name)).not.toContain("propose_memory");
+  });
+
+  it("propagates AgentToolInterrupt", async () => {
+    const extra: AgentTool = {
+      definition: { type: "function", function: { name: "needs_approval", description: "x", parameters: { type: "object", properties: {}, required: [] } } },
+      schema: z.object({}),
+      handler: vi.fn().mockRejectedValue(new AgentToolInterrupt("apr-1", "approval required"))
+    };
+    const chatStream = vi.fn().mockResolvedValueOnce({
+      content: "",
+      promptTokens: 1,
+      completionTokens: 1,
+      toolCalls: [{ function: { name: "needs_approval", arguments: {} } }]
+    });
+    await expect(runAgentTurn(input(fakeClient({ chatStream }), { toolsEnabled: true, extraTools: [extra] }))).rejects.toBeInstanceOf(
+      AgentToolInterrupt
+    );
+  });
+
+  it("records a normal tool error as failed", async () => {
+    const extra: AgentTool = {
+      definition: { type: "function", function: { name: "broken", description: "x", parameters: { type: "object", properties: {}, required: [] } } },
+      schema: z.object({}),
+      handler: vi.fn().mockRejectedValue(new Error("boom"))
+    };
+    const chatStream = vi
+      .fn()
+      .mockResolvedValueOnce({ content: "", promptTokens: 1, completionTokens: 1, toolCalls: [{ function: { name: "broken", arguments: {} } }] })
+      .mockResolvedValueOnce({ content: "done", promptTokens: 1, completionTokens: 1, toolCalls: [] });
+    const result = await runAgentTurn(input(fakeClient({ chatStream }), { toolsEnabled: true, extraTools: [extra] }));
+    expect(result.toolResults).toEqual([{ name: "broken", status: "failed", summary: "boom" }]);
   });
 });
