@@ -25,6 +25,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
       summary: run.summary,
       statistics: run.statistics,
       error: run.error,
+      rollbackManifest: run.rollbackManifest,
       createdAt: run.createdAt,
       startedAt: run.startedAt,
       completedAt: run.completedAt,

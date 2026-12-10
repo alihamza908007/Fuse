@@ -3,10 +3,11 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { db } from "../../packages/database/src";
-import { createMemoryProposal, writeMemoryFile } from "../../packages/memory/src";
+import { createMemoryProposal, reviewMemoryProposal, writeMemoryFile } from "../../packages/memory/src";
 import { setMemoryDreamDependenciesForTests } from "../../apps/web/src/lib/memory-dream";
 import { GET as listDreamRoute, POST as createDreamRoute } from "../../apps/web/src/app/api/v1/memory/dream/route";
 import { GET as getDreamRoute } from "../../apps/web/src/app/api/v1/memory/dream/[id]/route";
+import { POST as rollbackDreamRoute } from "../../apps/web/src/app/api/v1/memory/dream/[id]/rollback/route";
 import { POST as reviewProposalRoute } from "../../apps/web/src/app/api/v1/memory/proposals/[id]/review/route";
 
 const ORIGIN = "http://127.0.0.1:3210";
@@ -137,5 +138,37 @@ describe("manual memory dream API", () => {
     release();
     expect((await firstRequest).status).toBe(201);
     expect(await db.dreamRun.count()).toBe(1);
+  });
+
+  it("rolls back an approved run through the origin-protected API", async () => {
+    const run = await db.dreamRun.create({ data: { trigger: "MANUAL", windowStart: new Date(WINDOW.windowStart), windowEnd: new Date(WINDOW.windowEnd), status: "COMPLETED" } });
+    const previous = proposedContent.replace("I prefer TypeScript for FUSE.", "I prefer JavaScript for FUSE.");
+    await writeMemoryFile(memoryRoot, "memory/preferences/engineering.md", previous);
+    const proposal = await createMemoryProposal({
+      operation: "UPDATE", targetPath: "memory/preferences/engineering.md", proposedContent,
+      rationale: "The user clarified their preference.", evidence: [], confidence: 0.9, dreamRunId: run.id
+    });
+    await reviewMemoryProposal(memoryRoot, proposal.id, "approve");
+    const requestFor = (origin = ORIGIN) => new Request(`${ORIGIN}/api/v1/memory/dream/${run.id}/rollback`, { method: "POST", headers: { origin, host: "127.0.0.1:3210" } });
+
+    const denied = await rollbackDreamRoute(requestFor("http://evil.example"), { params: Promise.resolve({ id: run.id }) });
+    expect(denied.status).toBe(403);
+    expect(await fs.readFile(path.join(memoryRoot, "memory/preferences/engineering.md"), "utf8")).toBe(proposedContent);
+
+    const response = await rollbackDreamRoute(requestFor(), { params: Promise.resolve({ id: run.id }) });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ alreadyRolledBack: false, manifest: { status: "COMPLETED", items: [{ targetPath: "memory/preferences/engineering.md", outcome: "RESTORED" }] } });
+    expect(await fs.readFile(path.join(memoryRoot, "memory/preferences/engineering.md"), "utf8")).toBe(previous);
+
+    const repeated = await rollbackDreamRoute(requestFor(), { params: Promise.resolve({ id: run.id }) });
+    expect(await repeated.json()).toMatchObject({ alreadyRolledBack: true, manifest: { status: "COMPLETED" } });
+
+    const detail = await getDreamRoute(new Request(`${ORIGIN}/api/v1/memory/dream/${run.id}`), { params: Promise.resolve({ id: run.id }) });
+    expect(await detail.json()).toMatchObject({ run: { rollbackManifest: { status: "COMPLETED" } } });
+    const history = await listDreamRoute(new Request(`${ORIGIN}/api/v1/memory/dream?limit=5`));
+    expect(await history.json()).toMatchObject([{ id: run.id, rollbackStatus: "COMPLETED" }]);
+
+    const missing = await rollbackDreamRoute(requestFor(), { params: Promise.resolve({ id: "missing" }) });
+    expect(missing.status).toBe(404);
   });
 });

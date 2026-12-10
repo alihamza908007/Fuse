@@ -1,12 +1,12 @@
 # FUSE Phase 4 — Dreaming Implementation Plan
 
-**Status:** In progress — 2026-12-09. Manual runs and run inspection/controlled review are implemented and verified on `fuse_test`; rollback and scheduling remain.
+**Status:** In progress — 2026-12-09. Manual runs, run inspection/controlled review, and guarded rollback are implemented and verified on `fuse_test`; worker scheduling remains.
 
 **Goal:** Add scheduled and manual memory consolidation that reviews recent activity and daily notes, produces traceable proposals for review, detects duplicates and conflicts, and supports inspection and rollback without silently rewriting original history.
 
 **Source of truth:** `docs/superpowers/specs/2026-12-07-fuse-design.md`, §Dreaming and §Phase 4. The spec requires recurring preference/fact/lesson/project/decision detection, duplicate/conflict handling, stale material archival, human review by default, inspectable rollback manifests, and immutable original daily history.
 
-**Current implementation baseline:** The additive `DreamRun` schema and active-run uniqueness migrations are committed, and the manual memory-dream service plus origin-protected create/status APIs are implemented. Manual runs create evidence-backed pending proposals only. Run history/detail inspection, Memory Explorer attribution/review, rollback, and scheduled queue processing remain pending. Keep all model inference on the configured local Ollama service. Reuse existing proposal/version/conflict mechanisms rather than creating parallel persistence paths.
+**Current implementation baseline:** The additive `DreamRun` schema and active-run uniqueness migrations are committed, and the manual memory-dream service plus origin-protected create/status APIs are implemented. Manual runs create evidence-backed pending proposals only. Run history/detail inspection, Memory Explorer attribution/review, and guarded rollback are implemented; scheduled queue processing remains pending. Keep all model inference on the configured local Ollama service. Reuse existing proposal/version/conflict mechanisms rather than creating parallel persistence paths.
 
 ## Delivery sequence
 
@@ -27,9 +27,9 @@ The follow-up migration `20261209113000_dream_run_active_key` adds a unique null
 
 ### 3. Rollback
 
-- Define a rollback manifest from the exact proposal decisions and versions produced by a run.
-- Add a guarded rollback operation that restores versioned content or reverses archive moves where safe, records a new version/event, and reports items that cannot be reversed automatically.
-- Test rollback after approved updates, creates, and archives, plus partial failure and repeated rollback.
+- [x] Define a rollback manifest from the exact proposal decisions and versions produced by a run.
+- [x] Add a guarded rollback operation that restores versioned content or reverses archive moves where safe, records a new version/event, and reports items that cannot be reversed automatically.
+- [x] Test rollback after approved updates, creates, and archives, plus partial failure and repeated rollback.
 
 ### 4. Worker scheduling and operational controls
 
@@ -58,4 +58,4 @@ The follow-up migration `20261209113000_dream_run_active_key` adds a unique null
 
 ## Immediate next task
 
-Continue with delivery sequence 3: implement guarded rollback from the run manifest, including versioned restore/archive reversal and recorded rollback outcomes. Keep scheduling deferred until rollback is proven.
+Continue with delivery sequence 4: add the `memory-dream` queue and worker handler with bounded concurrency, retries, cancellation/shutdown handling and reconciliation, then validated scheduling configuration and Memory Explorer schedule controls. Manual runs remain available when scheduled runs are disabled.

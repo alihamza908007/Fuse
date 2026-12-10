@@ -9,3 +9,5 @@ export { createMemoryProposal, restoreMemoryVersion, reviewMemoryProposal, write
 export type { MemoryProposalInput } from "./store";
 export { runMemoryDream, MemoryDreamInputSchema, MemoryDreamOutputSchema } from "./dream";
 export type { MemoryDreamInput, MemoryDreamResult, MemoryDreamDependencies } from "./dream";
+export { rollbackMemoryDream } from "./rollback";
+export type { DreamRollbackItem, DreamRollbackManifest, DreamRollbackOutcome, DreamRollbackResult } from "./rollback";

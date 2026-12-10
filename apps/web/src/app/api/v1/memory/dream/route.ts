@@ -26,6 +26,7 @@ function runSummary(run: {
   summary: string | null;
   statistics: unknown;
   error: string | null;
+  rollbackManifest: unknown;
   createdAt: Date;
   startedAt: Date | null;
   completedAt: Date | null;
@@ -39,6 +40,7 @@ function runSummary(run: {
     summary: run.summary,
     statistics: run.statistics,
     error: run.error,
+    rollbackStatus: typeof run.rollbackManifest === "object" && run.rollbackManifest !== null && "status" in run.rollbackManifest ? (run.rollbackManifest as { status: unknown }).status : null,
     createdAt: run.createdAt,
     startedAt: run.startedAt,
     completedAt: run.completedAt
