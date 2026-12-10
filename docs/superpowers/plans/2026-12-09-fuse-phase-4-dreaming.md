@@ -56,6 +56,17 @@ The follow-up migration `20261209113000_dream_run_active_key` adds a unique null
 5. Scheduled runs can be configured, disabled, retried and safely recovered.
 6. Integration coverage proves duplicate submissions do not create duplicate active runs, and daily source files remain byte-for-byte unchanged.
 
+## Review follow-up (2026-12-10)
+
+An independent review of `3b07180..6d112fd` found one Critical and several Important issues; the fix commit `6ae306f` addresses them:
+
+- Dream inference now uses a 180 s timeout instead of the client default, with cancellation threaded into source loading and the model call.
+- Rollback processes same-target items newest-first, refuses while proposals are pending, retries a failed manifest, and never freezes an empty manifest.
+- Scheduled runs use a stable active key so two workers cannot both create a scheduled run; manual runs are refused while any run is queued or running.
+- Proposals can never lower an existing target's sensitivity.
+- `backups/` snapshots are excluded from the memory tree and indexer.
+- Regression coverage was added for source immutability/secret exclusion, cancellation, rollback ordering/guards, schedule dedupe and the manual active-run guard.
+
 ## Immediate next task
 
 None — the Phase 4 delivery sequence is complete. Before using dreaming against the development database, apply the three Phase 4 migrations (`memory_dream_runs`, `dream_run_active_key`, `dream_review_attribution`) to `fuse`; they have only been applied to `fuse_test`.

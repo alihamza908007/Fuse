@@ -200,13 +200,14 @@ export async function rollbackMemoryDream(root: string, dreamRunId: string): Pro
   if (!run) throw new Error("Dream run was not found.");
   if (run.status === "QUEUED" || run.status === "RUNNING") throw new Error("Cannot roll back a dream run that is still active.");
 
+  // Pending proposals must be reviewed first, even if a manifest exists.
+  const pending = await db.memoryProposal.count({ where: { dreamRunId, status: "PENDING" } });
+  if (pending > 0) throw new Error("Review the run's pending proposals before rolling it back.");
+
   const recorded = run.rollbackManifest as DreamRollbackManifest | null;
   if (recorded && recorded.items.length > 0 && recorded.status !== "FAILED") {
     return { dreamRunId, alreadyRolledBack: true, manifest: recorded };
   }
-
-  const pending = await db.memoryProposal.count({ where: { dreamRunId, status: "PENDING" } });
-  if (pending > 0) throw new Error("Review the run's pending proposals before rolling it back.");
 
   const proposals = await db.memoryProposal.findMany({
     where: { dreamRunId, status: "APPROVED" },

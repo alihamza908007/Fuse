@@ -284,4 +284,21 @@ describe("memory dream rollback safety", () => {
     expect(retried.manifest.status).toBe("COMPLETED");
     expect(await fs.readFile(path.join(memoryRoot, targetPath), "utf8")).toBe(original);
   });
+
+  it("rejects a repeat rollback while a new proposal is pending", async () => {
+    const run = await createRun();
+    const original = content("Original.");
+    await writeMemoryFile(memoryRoot, targetPath, original);
+    const proposal = await createMemoryProposal({ operation: "UPDATE", targetPath, proposedContent: content("Changed."), rationale: "Update.", evidence: [], confidence: 0.9, dreamRunId: run.id });
+    await reviewMemoryProposal(memoryRoot, proposal.id, "approve");
+    await rollbackMemoryDream(memoryRoot, run.id);
+
+    const pending = await createMemoryProposal({ operation: "UPDATE", targetPath, proposedContent: content("Later."), rationale: "Later change.", evidence: [], confidence: 0.9, dreamRunId: run.id });
+
+    await expect(rollbackMemoryDream(memoryRoot, run.id)).rejects.toThrow(/pending/i);
+    expect(pending.status).toBe("PENDING");
+
+    const recorded = await db.dreamRun.findUniqueOrThrow({ where: { id: run.id } });
+    expect(recorded.rollbackManifest).toMatchObject({ status: "COMPLETED" });
+  });
 });
