@@ -49,7 +49,7 @@ export async function handleMemoryDream(job: Job<MemoryDreamJobData>, deps: Drea
 
   await runMemoryDream(
     { dreamRunId, root: deps.memoryRoot, windowStart: run.windowStart, windowEnd: run.windowEnd },
-    { ...deps.dependencies, claimRun: async () => true }
+    { ...deps.dependencies, signal: job.signal, claimRun: async () => true }
   );
 }
 

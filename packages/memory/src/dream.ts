@@ -15,6 +15,9 @@ const MAX_SOURCE_MESSAGES = 100;
 const MAX_TOTAL_SOURCE_CHARS = 60_000;
 const MAX_PROPOSALS = 20;
 const SECRET = "secret";
+export const MEMORY_DREAM_TIMEOUT_MS = 180_000;
+
+const SENSITIVITY_RANK: Record<DreamSensitivity, number> = { normal: 0, private: 1, secret: 2 };
 
 const EvidenceSchema = z.object({
   sourcePath: z.string().min(1).max(300),
@@ -98,7 +101,8 @@ export interface MemoryDreamDependencies {
   readTarget: (root: string, targetPath: string) => Promise<{ content: string; hash: string; sensitivity: DreamSensitivity } | null>;
   createProposal: (input: Parameters<typeof createMemoryProposal>[0]) => Promise<PendingProposal & { dreamRunId?: string | null }>;
   recordConflict: (input: { dreamRunId: string; topic: string; paths: string[]; statements: unknown[] }) => Promise<void>;
-  chat: (modelName: string, messages: ChatMessage[]) => Promise<string>;
+  chat: (modelName: string, messages: ChatMessage[], signal?: AbortSignal) => Promise<string>;
+  signal?: AbortSignal;
 }
 
 const defaultDependencies: MemoryDreamDependencies = {
@@ -158,10 +162,10 @@ const defaultDependencies: MemoryDreamDependencies = {
     }
     await db.memoryConflict.create({ data: { dreamRunId: input.dreamRunId, topic: input.topic, paths: input.paths, statements: input.statements as never } });
   },
-  chat: async (modelName, messages) => {
+  chat: async (modelName, messages, signal) => {
     const env = loadEnv();
-    const client = new OllamaClient({ baseUrl: env.OLLAMA_BASE_URL });
-    return (await client.chat(modelName, messages, undefined, { format: "json" })).content;
+    const client = new OllamaClient({ baseUrl: env.OLLAMA_BASE_URL, timeoutMs: MEMORY_DREAM_TIMEOUT_MS });
+    return (await client.chat(modelName, messages, signal, { format: "json" })).content;
   }
 };
 
@@ -278,6 +282,7 @@ export async function runMemoryDream(input: MemoryDreamInput, overrides: Partial
     const sources = [...sourceGroups.dailyNotes, ...sourceGroups.activity];
     statistics.dailyNotes = sourceGroups.dailyNotes.length;
     statistics.activityMessages = sourceGroups.activity.length;
+    if (dependencies.signal?.aborted) throw new Error("The dream run was cancelled.");
     if (!sources.length) {
       const summary = "No eligible daily notes or recent user messages were found in the selected window.";
       await dependencies.completeRun(parsedInput.dreamRunId, summary, statistics);
@@ -287,7 +292,7 @@ export async function runMemoryDream(input: MemoryDreamInput, overrides: Partial
     const modelName = await dependencies.getMemoryModel();
     if (!modelName) throw new Error("No enabled MEMORY model is configured.");
 
-    const raw = await dependencies.chat(modelName, buildMessages(sources));
+    const raw = await dependencies.chat(modelName, buildMessages(sources), dependencies.signal);
     let decoded: unknown;
     try { decoded = JSON.parse(raw); }
     catch { throw new Error("The MEMORY model returned invalid JSON."); }
@@ -295,7 +300,7 @@ export async function runMemoryDream(input: MemoryDreamInput, overrides: Partial
     statistics.candidates = result.proposals.length;
     const sourceByPath = new Map(sources.map((source) => [source.sourcePath, source.text]));
     const pending = new Map<string, PendingProposal[]>();
-    const currentTargets = new Map<string, { content: string; hash: string; sensitivity: string } | null>();
+    const currentTargets = new Map<string, { content: string; hash: string; sensitivity: DreamSensitivity } | null>();
     const targetPaths = [...new Set(result.proposals.map((proposal) => proposal.targetPath.replace(/\\/g, "/")))];
     const [pendingRows, targetRows] = await Promise.all([
       dependencies.getPendingProposals(targetPaths),
@@ -314,14 +319,15 @@ export async function runMemoryDream(input: MemoryDreamInput, overrides: Partial
       if (target?.sensitivity === SECRET) { statistics.invalidTargets += 1; continue; }
       const content = proposal.proposedContent ?? null;
       let proposedHash: string | null = null;
-      let proposalSensitivity: "NORMAL" | "PRIVATE" | "SECRET" = target?.sensitivity.toUpperCase() as "NORMAL" | "PRIVATE" | "SECRET" ?? "NORMAL";
+      let proposalSensitivity: DreamSensitivity = target?.sensitivity ?? "normal";
       if (proposal.operation !== "ARCHIVE") {
         try {
           const parsedContent = parseMemoryMarkdown(targetPath, content ?? "");
           proposedHash = parsedContent.hash;
-          proposalSensitivity = parsedContent.frontmatter.sensitivity.toUpperCase() as "NORMAL" | "PRIVATE" | "SECRET";
+          proposalSensitivity = parsedContent.frontmatter.sensitivity;
         }
         catch { statistics.invalidTargets += 1; continue; }
+        if (target && SENSITIVITY_RANK[proposalSensitivity] < SENSITIVITY_RANK[target.sensitivity]) { statistics.invalidTargets += 1; continue; }
         if (target && proposedHash === target.hash) { statistics.duplicates += 1; continue; }
         if (proposal.operation === "CREATE" && target) { statistics.invalidTargets += 1; continue; }
         if (proposal.operation === "UPDATE" && !target) { statistics.invalidTargets += 1; continue; }
@@ -340,7 +346,7 @@ export async function runMemoryDream(input: MemoryDreamInput, overrides: Partial
         ...pendingAtTarget.filter((row) => row.operation !== proposal.operation || row.proposedContent !== content).map((row) => ({ proposalId: row.id, operation: row.operation, content: row.proposedContent, rationale: row.rationale })),
         ...sameRun.filter((row) => row.operation !== proposal.operation || row.content !== content).map((row) => ({ proposalId: row.proposalId ?? null, operation: row.operation, content: row.content, rationale: row.rationale }))
       ];
-      const saved = await dependencies.createProposal({ ...inputForProposal(proposal, parsedInput.dreamRunId), sensitivity: proposalSensitivity });
+      const saved = await dependencies.createProposal({ ...inputForProposal(proposal, parsedInput.dreamRunId), sensitivity: proposalSensitivity.toUpperCase() as "NORMAL" | "PRIVATE" | "SECRET" });
       if (saved.dreamRunId === parsedInput.dreamRunId) statistics.proposals += 1;
       else statistics.duplicates += 1;
       if (incompatible.length) {

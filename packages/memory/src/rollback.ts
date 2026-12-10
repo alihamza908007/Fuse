@@ -108,7 +108,7 @@ async function applyRollback(
       item.reason = "The created file no longer exists.";
       return;
     }
-    if (expectedHash !== null && hashContent(current) !== expectedHash) {
+    if (expectedHash !== null && hashContent(current.replace(/\r\n/g, "\n")) !== expectedHash) {
       item.outcome = "SKIPPED";
       item.reason = "The created file was edited after approval.";
       return;
@@ -141,7 +141,7 @@ async function applyRollback(
       item.reason = "The target file no longer exists.";
       return;
     }
-    if (expectedHash !== null && hashContent(current) !== expectedHash) {
+    if (expectedHash !== null && hashContent(current.replace(/\r\n/g, "\n")) !== expectedHash) {
       item.outcome = "SKIPPED";
       item.reason = "The file changed after the proposal was approved.";
       return;
@@ -201,16 +201,20 @@ export async function rollbackMemoryDream(root: string, dreamRunId: string): Pro
   if (run.status === "QUEUED" || run.status === "RUNNING") throw new Error("Cannot roll back a dream run that is still active.");
 
   const recorded = run.rollbackManifest as DreamRollbackManifest | null;
-  if (recorded && Array.isArray(recorded.items)) {
+  if (recorded && recorded.items.length > 0 && recorded.status !== "FAILED") {
     return { dreamRunId, alreadyRolledBack: true, manifest: recorded };
   }
 
+  const pending = await db.memoryProposal.count({ where: { dreamRunId, status: "PENDING" } });
+  if (pending > 0) throw new Error("Review the run's pending proposals before rolling it back.");
+
   const proposals = await db.memoryProposal.findMany({
     where: { dreamRunId, status: "APPROVED" },
-    orderBy: { createdAt: "asc" },
+    orderBy: { createdAt: "desc" },
     take: MAX_ITEMS,
     select: { id: true, operation: true, targetPath: true, proposedContent: true }
   });
+  if (!proposals.length) throw new Error("This run has no approved changes to roll back.");
   const versionsByProposal = new Map<string, string>();
   for (const version of run.versions) {
     const match = /^(?:approved|archived by) proposal (.+)$/.exec(version.reason ?? "");

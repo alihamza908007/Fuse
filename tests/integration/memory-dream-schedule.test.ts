@@ -166,3 +166,64 @@ describe("memory dream scheduling", () => {
     expect(failed).toMatchObject({ status: "FAILED", error: "retries exhausted" });
   });
 });
+
+describe("memory dream scheduling safety", () => {
+  let memoryRoot = "";
+  const enqueued: string[] = [];
+
+  beforeEach(async () => {
+    memoryRoot = await fs.mkdtemp(path.join(os.tmpdir(), "fuse-memory-dream-scheduling-safety-"));
+    vi.stubEnv("FUSE_MEMORY_DIR", memoryRoot);
+    enqueued.length = 0;
+    await db.memoryVersion.deleteMany();
+    await db.memoryProposal.deleteMany();
+    await db.memoryConflict.deleteMany();
+    await db.memoryDocument.deleteMany();
+    await db.dreamRun.deleteMany();
+    await db.appSetting.deleteMany({ where: { key: MEMORY_DREAM_SCHEDULE_KEY } });
+  });
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    if (memoryRoot) await fs.rm(memoryRoot, { recursive: true, force: true });
+  });
+
+  afterAll(async () => { await db.$disconnect(); });
+
+  it("uses a stable active key so two workers cannot schedule duplicate runs", async () => {
+    await setMemoryDreamSchedule({ enabled: true, intervalHours: 24, lookbackDays: 7, batchLimit: 5 });
+    await createRun("COMPLETED", { trigger: "MANUAL", activeKey: "scheduled", createdAt: new Date(NOW.getTime() - 48 * 3_600_000) });
+
+    const result = await scheduleDueDreamRun({ enqueue: async (id) => { enqueued.push(id); }, now: NOW });
+
+    expect(result).toMatchObject({ created: false, reason: "duplicate" });
+    expect(enqueued).toEqual([]);
+  });
+
+  it("does not start a run when the job was cancelled before delivery", async () => {
+    const run = await createRun("QUEUED");
+    const controller = new AbortController();
+    controller.abort();
+    await handleMemoryDream({ data: { dreamRunId: run.id }, signal: controller.signal } as never, { memoryRoot, dependencies: dreamDependencies() });
+    expect((await db.dreamRun.findUniqueOrThrow({ where: { id: run.id } })).status).toBe("QUEUED");
+  });
+
+  it("aborts a run when the job signal fires during source loading", async () => {
+    const run = await createRun("QUEUED");
+    const controller = new AbortController();
+    const deps = dreamDependencies();
+    await expect(handleMemoryDream({ data: { dreamRunId: run.id }, signal: controller.signal } as never, {
+      memoryRoot,
+      dependencies: {
+        ...deps,
+        loadSources: async () => {
+          controller.abort();
+          return { dailyNotes: [], activity: [{ sourcePath: "conversation/aborted", text: "I prefer TypeScript for FUSE." }] };
+        }
+      }
+    })).rejects.toThrow(/cancel/i);
+    const failed = await db.dreamRun.findUniqueOrThrow({ where: { id: run.id } });
+    expect(failed.status).toBe("FAILED");
+    expect(failed.error).toMatch(/cancel/i);
+  });
+});

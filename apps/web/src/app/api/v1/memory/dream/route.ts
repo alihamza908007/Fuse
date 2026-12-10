@@ -75,6 +75,8 @@ export async function POST(request: Request) {
   const activeKey = `manual:${windowStart.toISOString()}:${windowEnd.toISOString()}`;
   const existing = await db.dreamRun.findUnique({ where: { activeKey } });
   if (existing) return Response.json({ run: runSummary(existing), reused: true }, { status: 202 });
+  const activeRun = await db.dreamRun.findFirst({ where: { status: { in: ["QUEUED", "RUNNING"] } }, select: { id: true } });
+  if (activeRun) return Response.json({ error: { code: "DREAM_RUN_ACTIVE", message: "A dream run is already in progress. Wait for it to finish or inspect it first." } }, { status: 409 });
 
   let run;
   try {

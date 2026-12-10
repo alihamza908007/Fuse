@@ -108,6 +108,9 @@ export async function listMemoryFiles(root: string): Promise<Array<{ path: strin
 			const fullPath = path.join(dir, item.name);
 
 			if (item.isDirectory()) {
+				// Version and rollback snapshots are recovery data, not memory content.
+				const relativeDir = path.relative(rootReal, fullPath).split(path.sep).join("/");
+				if (relativeDir === "backups") continue;
 				const subFiles = await walk(fullPath);
 				entries.push(...subFiles);
 			} else if (item.isFile() && item.name.endsWith(".md")) {

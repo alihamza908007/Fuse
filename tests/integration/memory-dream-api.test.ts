@@ -119,6 +119,14 @@ describe("manual memory dream API", () => {
     expect(await detail.json()).toMatchObject({ run: { versions: [{ id: version.id, dreamRunId: run.id, relativePath: "memory/preferences/engineering.md" }] } });
   });
 
+  it("rejects a manual run while another run is active", async () => {
+    configureDream();
+    await db.dreamRun.create({ data: { trigger: "SCHEDULED", status: "RUNNING", startedAt: new Date(), windowStart: new Date("2026-11-01T00:00:00.000Z"), windowEnd: new Date("2026-11-02T00:00:00.000Z") } });
+    const response = await createDreamRoute(request(WINDOW));
+    expect(response.status).toBe(409);
+    expect(await db.dreamRun.count()).toBe(1);
+  });
+
   it("reuses an in-progress run for a duplicate window submission", async () => {
     let markEntered!: () => void;
     let release!: () => void;

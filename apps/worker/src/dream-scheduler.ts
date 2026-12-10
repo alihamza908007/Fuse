@@ -40,7 +40,7 @@ export async function scheduleDueDreamRun(deps: DreamSchedulerDeps): Promise<{ c
   let run;
   try {
     run = await db.dreamRun.create({
-      data: { trigger: "SCHEDULED", status: "QUEUED", windowStart, windowEnd, activeKey: `scheduled:${now.toISOString()}` }
+      data: { trigger: "SCHEDULED", status: "QUEUED", windowStart, windowEnd, activeKey: "scheduled" }
     });
   } catch (error) {
     if (isUniqueConstraintError(error)) return { created: false, reason: "duplicate" };

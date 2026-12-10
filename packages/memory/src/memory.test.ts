@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -55,6 +55,21 @@ describe("memory bootstrap", () => {
       expect(f).toHaveProperty("size");
       expect(f).toHaveProperty("mtimeMs");
     }
+  });
+
+  it("listMemoryFiles excludes version and rollback snapshots", async () => {
+    const root = await tempRoot();
+    await ensureMemoryDirectory(root);
+    await mkdir(path.join(root, "backups/versions"), { recursive: true });
+    await mkdir(path.join(root, "backups/rollback/run-1/memory/decisions"), { recursive: true });
+    await writeFile(path.join(root, "backups/versions/decision-1.md"), "old copy\n");
+    await writeFile(path.join(root, "backups/rollback/run-1/memory/decisions/decision-1.md"), "rollback copy\n");
+    await writeFile(path.join(root, "memory/decisions/decision-1.md"), "current\n");
+
+    const files = await listMemoryFiles(root);
+
+    expect(files.map((file) => file.path)).toContain("memory/decisions/decision-1.md");
+    expect(files.some((file) => file.path.startsWith("backups/"))).toBe(false);
   });
 
   it("readMemoryFile returns content and mtime", async () => {

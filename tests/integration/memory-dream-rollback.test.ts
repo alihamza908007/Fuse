@@ -200,3 +200,88 @@ describe("memory dream rollback", () => {
     expect((await fs.readFile(path.join(memoryRoot, targetPath), "utf8"))).toBe(proposed);
   });
 });
+
+describe("memory dream rollback safety", () => {
+  let memoryRoot = "";
+  const targetPath = "memory/preferences/rollback-safety.md";
+
+  beforeEach(async () => {
+    memoryRoot = await fs.mkdtemp(path.join(os.tmpdir(), "fuse-memory-dream-rollback-safety-"));
+    vi.stubEnv("FUSE_MEMORY_DIR", memoryRoot);
+    await db.memoryVersion.deleteMany();
+    await db.memoryProposal.deleteMany();
+    await db.memoryConflict.deleteMany();
+    await db.memoryDocument.deleteMany();
+    await db.dreamRun.deleteMany();
+  });
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    if (memoryRoot) await fs.rm(memoryRoot, { recursive: true, force: true });
+  });
+
+  afterAll(async () => { await db.$disconnect(); });
+
+  it("restores the pre-run state when several proposals touched one target", async () => {
+    const run = await createRun();
+    const original = content("A");
+    const first = content("B");
+    const second = content("C");
+    await writeMemoryFile(memoryRoot, targetPath, original);
+    const p1 = await createMemoryProposal({ operation: "UPDATE", targetPath, proposedContent: first, rationale: "First change.", evidence: [], confidence: 0.9, dreamRunId: run.id });
+    await reviewMemoryProposal(memoryRoot, p1.id, "approve");
+    const p2 = await createMemoryProposal({ operation: "UPDATE", targetPath, proposedContent: second, rationale: "Second change.", evidence: [], confidence: 0.9, dreamRunId: run.id });
+    await reviewMemoryProposal(memoryRoot, p2.id, "approve");
+    expect(await fs.readFile(path.join(memoryRoot, targetPath), "utf8")).toBe(second);
+
+    const result = await rollbackMemoryDream(memoryRoot, run.id);
+
+    expect(result.manifest).toMatchObject({ status: "COMPLETED", summary: { restored: 2 } });
+    expect(await fs.readFile(path.join(memoryRoot, targetPath), "utf8")).toBe(original);
+  });
+
+  it("refuses to freeze a rollback while proposals are still pending", async () => {
+    const run = await createRun();
+    await writeMemoryFile(memoryRoot, targetPath, content("Original."));
+    await createMemoryProposal({ operation: "UPDATE", targetPath, proposedContent: content("Pending."), rationale: "Awaiting review.", evidence: [], confidence: 0.9, dreamRunId: run.id });
+
+    await expect(rollbackMemoryDream(memoryRoot, run.id)).rejects.toThrow(/pending/i);
+
+    const recorded = await db.dreamRun.findUniqueOrThrow({ where: { id: run.id } });
+    expect(recorded.rollbackManifest).toBeNull();
+  });
+
+  it("does not record an empty manifest when nothing was approved", async () => {
+    const run = await createRun();
+    await writeMemoryFile(memoryRoot, targetPath, content("Original."));
+    const proposal = await createMemoryProposal({ operation: "UPDATE", targetPath, proposedContent: content("Rejected."), rationale: "Rejected.", evidence: [], confidence: 0.9, dreamRunId: run.id });
+    await reviewMemoryProposal(memoryRoot, proposal.id, "reject");
+
+    await expect(rollbackMemoryDream(memoryRoot, run.id)).rejects.toThrow(/no approved/i);
+
+    const recorded = await db.dreamRun.findUniqueOrThrow({ where: { id: run.id } });
+    expect(recorded.rollbackManifest).toBeNull();
+  });
+
+  it("retries a failed rollback once the snapshot is available again", async () => {
+    const run = await createRun();
+    const original = content("Original.");
+    const proposed = content("Proposed.");
+    await writeMemoryFile(memoryRoot, targetPath, original);
+    const proposal = await createMemoryProposal({ operation: "UPDATE", targetPath, proposedContent: proposed, rationale: "Update.", evidence: [], confidence: 0.9, dreamRunId: run.id });
+    await reviewMemoryProposal(memoryRoot, proposal.id, "approve");
+    const version = await db.memoryVersion.findFirstOrThrow({ where: { dreamRunId: run.id } });
+    const realSnapshot = version.snapshotPath;
+    await db.memoryVersion.update({ where: { id: version.id }, data: { snapshotPath: "backups/versions/missing.md" } });
+
+    const failed = await rollbackMemoryDream(memoryRoot, run.id);
+    expect(failed.manifest.status).toBe("FAILED");
+
+    await db.memoryVersion.update({ where: { id: version.id }, data: { snapshotPath: realSnapshot } });
+    const retried = await rollbackMemoryDream(memoryRoot, run.id);
+
+    expect(retried.alreadyRolledBack).toBe(false);
+    expect(retried.manifest.status).toBe("COMPLETED");
+    expect(await fs.readFile(path.join(memoryRoot, targetPath), "utf8")).toBe(original);
+  });
+});

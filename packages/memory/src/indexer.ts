@@ -9,7 +9,7 @@ import { chunkMarkdown, hashContent, parseMemoryMarkdown, type MemoryChunk } fro
 
 export const EMBEDDING_DIMENSIONS = 1024;
 const CHUNK_BATCH_SIZE = 32;
-const EXCLUDED_PREFIXES = ["memory/archived/", "memory/proposed/", "skills/imported/"];
+const EXCLUDED_PREFIXES = ["memory/archived/", "memory/proposed/", "skills/imported/", "backups/"];
 
 export interface IndexResult {
   indexed: number;

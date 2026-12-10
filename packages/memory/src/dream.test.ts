@@ -135,3 +135,53 @@ describe("memory dreaming", () => {
     expect(deps.claimRun).not.toHaveBeenCalled();
   });
 });
+
+describe("memory dream safety", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("allows consolidation enough time for a real local model", async () => {
+    const { MEMORY_DREAM_TIMEOUT_MS } = await import("./dream");
+    expect(MEMORY_DREAM_TIMEOUT_MS).toBeGreaterThanOrEqual(120_000);
+  });
+
+  it("never lowers an existing target's sensitivity", async () => {
+    const deps = dependencies({
+      chat: vi.fn().mockResolvedValue(output({
+        operation: "UPDATE",
+        targetPath: "memory/decisions/typescript.md",
+        proposedContent: doc.replace("sensitivity: normal", "sensitivity: normal")
+      })),
+      readTarget: vi.fn().mockResolvedValue({ content: doc, hash: parseMemoryMarkdown("memory/decisions/typescript.md", doc).hash, sensitivity: "private" })
+    });
+
+    const result = await runMemoryDream(input(), deps);
+
+    expect(result.statistics.proposals).toBe(0);
+    expect(result.statistics.invalidTargets).toBe(1);
+    expect(deps.createProposal).not.toHaveBeenCalled();
+  });
+
+  it("passes the cancellation signal to the model call", async () => {
+    const controller = new AbortController();
+    const chat = vi.fn(async (_model: string, _messages: unknown, signal?: AbortSignal) => {
+      expect(signal).toBe(controller.signal);
+      return output();
+    });
+    const deps = dependencies({ signal: controller.signal, chat: chat as never });
+
+    await runMemoryDream(input(), deps);
+
+    expect(chat).toHaveBeenCalledOnce();
+  });
+
+  it("does not call the model when the run was already cancelled", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const deps = dependencies({ signal: controller.signal, chat: vi.fn().mockResolvedValue(output()) });
+
+    await expect(runMemoryDream(input(), deps)).rejects.toThrow(/cancel/i);
+
+    expect(deps.chat).not.toHaveBeenCalled();
+    expect(deps.failRun).toHaveBeenCalled();
+  });
+});
