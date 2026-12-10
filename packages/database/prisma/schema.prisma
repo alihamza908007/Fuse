@@ -529,3 +529,133 @@ model MemoryConflict {
   @@index([topic, status])
   @@index([dreamRunId, createdAt])
 }
+
+enum ProactivityReminderKind {
+  ONE_TIME
+  RECURRING
+}
+
+enum ProactivityReminderStatus {
+  ACTIVE
+  COMPLETED
+  DISMISSED
+}
+
+enum SystemEventStatus {
+  PENDING
+  PROCESSING
+  PROCESSED
+  FAILED
+}
+
+enum ProactivityNotificationSeverity {
+  INFO
+  WARNING
+  ERROR
+}
+
+enum ProactivityFindingState {
+  OPEN
+  RESOLVED
+}
+
+model ProactivitySchedule {
+  id        String   @id @default(cuid())
+  name      String
+  cron      String
+  enabled   Boolean  @default(true)
+  payload   Json?
+  createdAt DateTime @default(now())
+
+  @@index([enabled])
+}
+
+model ProactivityReminder {
+  id           String   @id @default(cuid())
+  kind         ProactivityReminderKind
+  dueAt        DateTime?
+  recurrence   Json?
+  sourceTaskId String?
+  sourceMessageId String?
+  status       ProactivityReminderStatus @default(ACTIVE)
+  createdAt    DateTime @default(now())
+
+  @@index([status])
+}
+
+model ProactivityScheduleOccurrence {
+  id            String   @id @default(cuid())
+  scheduleId    String
+  occurrenceKey String   @unique
+  status        String   @default("PENDING")
+  createdAt     DateTime @default(now())
+
+  @@index([scheduleId])
+}
+
+model SystemEvent {
+  id             String   @id @default(cuid())
+  sourceType     String
+  sourceId       String
+  kind           String
+  status         SystemEventStatus @default(PENDING)
+  matchedRuleId  String?
+  action         String?
+  result         Json?
+  idempotencyKey String?  @unique
+  createdAt      DateTime @default(now())
+  processedAt    DateTime?
+
+  @@index([status])
+}
+
+model ProactivityNotification {
+  id        String   @id @default(cuid())
+  dedupeKey String   @unique
+  severity  ProactivityNotificationSeverity
+  title     String
+  message   String   @db.Text
+  read      Boolean  @default(false)
+  delivered Json?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model ProactivityFinding {
+  id         String   @id @default(cuid())
+  condition  String
+  sourceType String
+  sourceId   String
+  message    String   @db.Text
+  state      ProactivityFindingState @default(OPEN)
+  createdAt  DateTime @default(now())
+  resolvedAt DateTime?
+}
+
+model AutomationRule {
+  id      String @id @default(cuid())
+  name    String
+  match   Json?
+  action  String
+  params  Json?
+  priority Int @default(0)
+  enabled Boolean @default(true)
+  createdAt DateTime @default(now())
+}
+
+model ProactivityStoredIntent {
+  id      String @id @default(cuid())
+  ruleId  String
+  sourceId String
+  kind    String
+  payload Json?
+  createdAt DateTime @default(now())
+}
+
+model StandingInstruction {
+  id    String @id @default(cuid())
+  path   String @unique
+  content String @db.Text
+  updatedAt DateTime @updatedAt
+}

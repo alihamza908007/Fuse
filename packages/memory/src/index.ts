@@ -1,4 +1,5 @@
 export { ensureMemoryDirectory, ensureWorkspaceDirectory, listMemoryFiles, readMemoryFile, writeMemoryFile } from "./files";
+export { readStandingInstructions, writeStandingInstructions, mirrorStandingInstructions, STANDING_INSTRUCTIONS_PATH } from "./standing-instructions";
 export * from "./templates";
 export * from "./markdown";
 export { EMBEDDING_DIMENSIONS, indexMemoryRoot } from "./indexer";
