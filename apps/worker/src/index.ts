@@ -9,6 +9,7 @@ import { failAgentRunFromDlq, handleAgentRun } from "./run-handler";
 import { handleTask } from "./task-handler";
 import { failMemoryDreamFromDlq, handleMemoryDream } from "./dream-handler";
 import { reconcileDreamRuns, scheduleDueDreamRun } from "./dream-scheduler";
+import { runProactivityHeartbeat } from "./heartbeat-checks";
 import { enqueueDueProactivityOccurrences } from "./proactivity-scheduler";
 import { reconcileQueuedWork, runMaintenance } from "./maintenance";
 
@@ -101,6 +102,7 @@ async function main(): Promise<void> {
       await reconcileDreamRuns({ enqueue: dreamEnqueue });
       await scheduleDueDreamRun({ enqueue: dreamEnqueue });
       await enqueueDueProactivityOccurrences(boss);
+      await runProactivityHeartbeat();
       await reconcileQueuedWork(boss);
       await runMaintenance();
     } catch (error) {
