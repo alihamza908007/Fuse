@@ -11,3 +11,12 @@ export { runMemoryDream, MemoryDreamInputSchema, MemoryDreamOutputSchema } from 
 export type { MemoryDreamInput, MemoryDreamResult, MemoryDreamDependencies } from "./dream";
 export { rollbackMemoryDream } from "./rollback";
 export type { DreamRollbackItem, DreamRollbackManifest, DreamRollbackOutcome, DreamRollbackResult } from "./rollback";
+export {
+  DEFAULT_MEMORY_DREAM_SCHEDULE,
+  MEMORY_DREAM_SCHEDULE_KEY,
+  MemoryDreamScheduleSchema,
+  getMemoryDreamSchedule,
+  resolveDreamWindow,
+  setMemoryDreamSchedule
+} from "./schedule";
+export type { MemoryDreamSchedule } from "./schedule";

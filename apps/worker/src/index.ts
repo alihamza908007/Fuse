@@ -3,10 +3,12 @@ import { createLogger } from "@fuse/observability";
 import { db } from "@fuse/database";
 import { loadEnv } from "@fuse/config";
 import { OllamaClient } from "@fuse/ollama";
-import { QUEUE_NAMES, createBoss, stopBoss, AgentRunJobSchema, TaskJobSchema, type AgentRunJobData, type TaskJobData } from "@fuse/queue";
+import { QUEUE_NAMES, createBoss, enqueueMemoryDream, stopBoss, AgentRunJobSchema, MemoryDreamJobSchema, TaskJobSchema, type AgentRunJobData, type MemoryDreamJobData, type TaskJobData } from "@fuse/queue";
 import { failTaskFromDlq } from "@fuse/tasks";
 import { failAgentRunFromDlq, handleAgentRun } from "./run-handler";
 import { handleTask } from "./task-handler";
+import { failMemoryDreamFromDlq, handleMemoryDream } from "./dream-handler";
+import { reconcileDreamRuns, scheduleDueDreamRun } from "./dream-scheduler";
 import { reconcileQueuedWork, runMaintenance } from "./maintenance";
 
 const logger = createLogger("worker");
@@ -77,6 +79,15 @@ async function main(): Promise<void> {
     const { runId } = AgentRunJobSchema.parse(job.data);
     await failAgentRunFromDlq(runId, dlqMessage(job));
   });
+  await boss.work<MemoryDreamJobData>(QUEUE_NAMES.memoryDream, { batchSize: 1 }, async ([job]) => {
+    if (!job) return;
+    await handleMemoryDream(job, { memoryRoot: env.FUSE_MEMORY_DIR });
+  });
+  await boss.work<MemoryDreamJobData>(QUEUE_NAMES.memoryDreamDlq, { batchSize: 1 }, async ([job]) => {
+    if (!job) return;
+    const { dreamRunId } = MemoryDreamJobSchema.parse(job.data);
+    await failMemoryDreamFromDlq(dreamRunId, dlqMessage(job));
+  });
   await boss.work<TaskJobData>(QUEUE_NAMES.taskExecuteDlq, { batchSize: 1 }, async ([job]) => {
     if (!job) return;
     const { taskId } = TaskJobSchema.parse(job.data);
@@ -85,6 +96,9 @@ async function main(): Promise<void> {
 
   const maintain = async () => {
     try {
+      const dreamEnqueue = (dreamRunId: string) => enqueueMemoryDream(boss, dreamRunId);
+      await reconcileDreamRuns({ enqueue: dreamEnqueue });
+      await scheduleDueDreamRun({ enqueue: dreamEnqueue });
       await reconcileQueuedWork(boss);
       await runMaintenance();
     } catch (error) {

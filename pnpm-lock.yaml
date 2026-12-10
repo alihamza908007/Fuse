@@ -136,6 +136,9 @@ importers:
       '@fuse/database':
         specifier: workspace:*
         version: link:../../packages/database
+      '@fuse/memory':
+        specifier: workspace:*
+        version: link:../../packages/memory
       '@fuse/observability':
         specifier: workspace:*
         version: link:../../packages/observability

@@ -1,12 +1,12 @@
 # FUSE Phase 4 — Dreaming Implementation Plan
 
-**Status:** In progress — 2026-12-09. Manual runs, run inspection/controlled review, and guarded rollback are implemented and verified on `fuse_test`; worker scheduling remains.
+**Status:** Complete — 2026-12-10. Manual runs, run inspection/controlled review, guarded rollback, and scheduled worker runs are implemented and verified on `fuse_test`; the Phase 4 migrations have not been applied to the development `fuse` database.
 
 **Goal:** Add scheduled and manual memory consolidation that reviews recent activity and daily notes, produces traceable proposals for review, detects duplicates and conflicts, and supports inspection and rollback without silently rewriting original history.
 
 **Source of truth:** `docs/superpowers/specs/2026-12-07-fuse-design.md`, §Dreaming and §Phase 4. The spec requires recurring preference/fact/lesson/project/decision detection, duplicate/conflict handling, stale material archival, human review by default, inspectable rollback manifests, and immutable original daily history.
 
-**Current implementation baseline:** The additive `DreamRun` schema and active-run uniqueness migrations are committed, and the manual memory-dream service plus origin-protected create/status APIs are implemented. Manual runs create evidence-backed pending proposals only. Run history/detail inspection, Memory Explorer attribution/review, and guarded rollback are implemented; scheduled queue processing remains pending. Keep all model inference on the configured local Ollama service. Reuse existing proposal/version/conflict mechanisms rather than creating parallel persistence paths.
+**Current implementation baseline:** The additive `DreamRun` schema and active-run uniqueness migrations are committed, and the manual memory-dream service plus origin-protected create/status APIs are implemented. Manual runs create evidence-backed pending proposals only. Run history/detail inspection, Memory Explorer attribution/review, guarded rollback, and scheduled queue processing with validated settings are implemented. Keep all model inference on the configured local Ollama service. Reuse existing proposal/version/conflict mechanisms rather than creating parallel persistence paths.
 
 ## Delivery sequence
 
@@ -33,9 +33,9 @@ The follow-up migration `20261209113000_dream_run_active_key` adds a unique null
 
 ### 4. Worker scheduling and operational controls
 
-- Add the `memory-dream` queue and worker handler, with bounded concurrency, retries, cancellation/shutdown handling, and reconciliation consistent with existing worker patterns.
-- Add validated configuration for enablement, interval, lookback window, and batch limits. Manual runs remain available when scheduled runs are disabled.
-- Add schedule settings and progress/error states in the Memory Explorer.
+- [x] Add the `memory-dream` queue and worker handler, with bounded concurrency, retries, cancellation/shutdown handling, and reconciliation consistent with existing worker patterns.
+- [x] Add validated configuration for enablement, interval, lookback window, and batch limits. Manual runs remain available when scheduled runs are disabled.
+- [x] Add schedule settings and progress/error states in the Memory Explorer.
 
 ## Cross-cutting constraints
 
@@ -58,4 +58,4 @@ The follow-up migration `20261209113000_dream_run_active_key` adds a unique null
 
 ## Immediate next task
 
-Continue with delivery sequence 4: add the `memory-dream` queue and worker handler with bounded concurrency, retries, cancellation/shutdown handling and reconciliation, then validated scheduling configuration and Memory Explorer schedule controls. Manual runs remain available when scheduled runs are disabled.
+None — the Phase 4 delivery sequence is complete. Before using dreaming against the development database, apply the three Phase 4 migrations (`memory_dream_runs`, `dream_run_active_key`, `dream_review_attribution`) to `fuse`; they have only been applied to `fuse_test`.

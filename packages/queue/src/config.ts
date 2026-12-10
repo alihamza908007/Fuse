@@ -32,6 +32,16 @@ export const QUEUE_OPTIONS: Record<string, QueuePolicyOptions> = {
     deadLetter: QUEUE_NAMES.agentRunDlq,
     notify: true
   },
+  [QUEUE_NAMES.memoryDream]: {
+    policy: "short",
+    retryLimit: 2,
+    retryDelay: 30,
+    retryBackoff: true,
+    expireInSeconds: 3600,
+    heartbeatSeconds: 60,
+    deadLetter: QUEUE_NAMES.memoryDreamDlq,
+    notify: true
+  },
   [QUEUE_NAMES.agentRunDlq]: {
     policy: "short",
     retryLimit: 0,
@@ -42,6 +52,15 @@ export const QUEUE_OPTIONS: Record<string, QueuePolicyOptions> = {
     notify: true
   },
   [QUEUE_NAMES.taskExecuteDlq]: {
+    policy: "short",
+    retryLimit: 0,
+    retryDelay: 0,
+    retryBackoff: false,
+    expireInSeconds: 900,
+    heartbeatSeconds: 30,
+    notify: true
+  },
+  [QUEUE_NAMES.memoryDreamDlq]: {
     policy: "short",
     retryLimit: 0,
     retryDelay: 0,
