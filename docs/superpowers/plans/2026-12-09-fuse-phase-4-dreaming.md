@@ -1,6 +1,6 @@
 # FUSE Phase 4 — Dreaming Implementation Plan
 
-**Status:** Complete — 2026-12-10. Manual runs, run inspection/controlled review, guarded rollback, and scheduled worker runs are implemented and verified on `fuse_test`; the Phase 4 migrations have not been applied to the development `fuse` database.
+**Status:** Complete — 2026-12-10. Manual runs, run inspection/controlled review, guarded rollback, and scheduled worker runs are implemented and verified on `fuse_test`; the Phase 4 migrations are also applied to the development `fuse` database.
 
 **Goal:** Add scheduled and manual memory consolidation that reviews recent activity and daily notes, produces traceable proposals for review, detects duplicates and conflicts, and supports inspection and rollback without silently rewriting original history.
 
@@ -69,4 +69,4 @@ An independent review of `3b07180..6d112fd` found one Critical and several Impor
 
 ## Immediate next task
 
-None — the Phase 4 delivery sequence is complete. Before using dreaming against the development database, apply the three Phase 4 migrations (`memory_dream_runs`, `dream_run_active_key`, `dream_review_attribution`) to `fuse`; they have only been applied to `fuse_test`.
+None — the Phase 4 delivery sequence is complete. The three Phase 4 migrations were applied to the development `fuse` database with `prisma migrate deploy` and verified with `prisma migrate status`.

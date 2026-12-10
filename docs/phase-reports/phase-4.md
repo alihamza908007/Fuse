@@ -1,7 +1,7 @@
 # Phase 4 — Dreaming Report
 
 **Verified:** 2026-12-10  
-**Implementation status:** Phase 4 dreaming scope is implemented, reviewed and verified against the isolated `fuse_test` database. The three Phase 4 migrations have **not** been applied to the development `fuse` database yet.
+**Implementation status:** Phase 4 dreaming scope is implemented, reviewed and verified against the isolated `fuse_test` database; the three Phase 4 migrations are also applied to the development `fuse` database (verified 2026-12-10 with `prisma migrate deploy` and `prisma migrate status`).
 
 ## Delivered
 
@@ -36,7 +36,7 @@
 
 ## Limitations
 
-- The development `fuse` database still needs `prisma migrate deploy` for the three Phase 4 migrations before dreaming is used there.
+- The three Phase 4 migrations are applied to the development `fuse` database.
 - Scheduled windows use UTC boundaries; timezone-aware dreaming is deferred to Phase 5.
 - Manual runs execute synchronously in the web process; only scheduled runs use the queue.
 - `batchLimit` bounds queued-run recovery per tick, not runs started per tick, because concurrency is limited to one active run.
