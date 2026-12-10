@@ -40,6 +40,17 @@ describe("queue configuration", () => {
     });
   });
 
+  it("configures the proactivity queue with retries and a dead-letter queue", () => {
+    expect(QUEUE_OPTIONS[QUEUE_NAMES.proactivity]).toMatchObject({
+      policy: "short",
+      retryLimit: 2,
+      retryDelay: 30,
+      expireInSeconds: 3600,
+      deadLetter: QUEUE_NAMES.proactivityDlq,
+      notify: true
+    });
+  });
+
   it("rejects empty job payloads", () => {
     expect(TaskJobSchema.safeParse({ taskId: "" }).success).toBe(false);
     expect(AgentRunJobSchema.safeParse({ runId: "" }).success).toBe(false);

@@ -68,5 +68,24 @@ export const QUEUE_OPTIONS: Record<string, QueuePolicyOptions> = {
     expireInSeconds: 900,
     heartbeatSeconds: 30,
     notify: true
+  },
+  [QUEUE_NAMES.proactivity]: {
+    policy: "short",
+    retryLimit: 2,
+    retryDelay: 30,
+    retryBackoff: true,
+    expireInSeconds: 3600,
+    heartbeatSeconds: 60,
+    deadLetter: QUEUE_NAMES.proactivityDlq,
+    notify: true
+  },
+  [QUEUE_NAMES.proactivityDlq]: {
+    policy: "short",
+    retryLimit: 0,
+    retryDelay: 0,
+    retryBackoff: false,
+    expireInSeconds: 900,
+    heartbeatSeconds: 30,
+    notify: true
   }
 };
