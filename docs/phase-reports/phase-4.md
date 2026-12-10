@@ -20,7 +20,7 @@
 | --- | --- |
 | `pnpm typecheck` | Passed across all workspace projects |
 | `pnpm test` | Passed: 26 files, 114 tests |
-| `pnpm test:integration` | Passed against isolated `fuse_test`: 15 files, 90 tests |
+| `pnpm test:integration` | Passed against isolated `fuse_test`: 15 files, 91 tests |
 | `pnpm build` (web) | Passed; includes the dream, rollback and schedule routes |
 | Independent review | Completed; Critical and Important findings fixed (see follow-up) |
 
@@ -59,3 +59,4 @@ pnpm build
 - Prevented proposals from lowering an existing target's sensitivity.
 - Excluded `backups/` snapshots from the memory tree and indexer.
 - Added regression coverage for the source-loading/immutability path, cancellation, rollback ordering/manifest guards, schedule dedupe and the manual active-run guard.
+- The pending-proposal check now runs before the recorded-manifest no-op, so a repeat rollback also rejects when new proposals became PENDING after a first rollback.
