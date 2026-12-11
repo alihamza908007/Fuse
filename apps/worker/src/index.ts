@@ -3,13 +3,14 @@ import { createLogger } from "@fuse/observability";
 import { db } from "@fuse/database";
 import { loadEnv } from "@fuse/config";
 import { OllamaClient } from "@fuse/ollama";
-import { QUEUE_NAMES, createBoss, enqueueMemoryDream, stopBoss, AgentRunJobSchema, MemoryDreamJobSchema, TaskJobSchema, type AgentRunJobData, type MemoryDreamJobData, type TaskJobData } from "@fuse/queue";
+import { QUEUE_NAMES, createBoss, enqueueMemoryDream, enqueueTask, stopBoss, AgentRunJobSchema, MemoryDreamJobSchema, TaskJobSchema, type AgentRunJobData, type MemoryDreamJobData, type TaskJobData } from "@fuse/queue";
 import { failTaskFromDlq } from "@fuse/tasks";
 import { failAgentRunFromDlq, handleAgentRun } from "./run-handler";
 import { handleTask } from "./task-handler";
 import { failMemoryDreamFromDlq, handleMemoryDream } from "./dream-handler";
 import { reconcileDreamRuns, scheduleDueDreamRun } from "./dream-scheduler";
 import { runProactivityHeartbeat } from "./heartbeat-checks";
+import { processSystemEvents } from "./event-engine";
 import { enqueueDueProactivityOccurrences } from "./proactivity-scheduler";
 import { reconcileQueuedWork, runMaintenance } from "./maintenance";
 import { createNotification, deliverDueNotifications } from "./notification-delivery";
@@ -106,6 +107,7 @@ async function main(): Promise<void> {
       await runProactivityHeartbeat();
       await reconcileQueuedWork(boss);
       await deliverDueNotifications();
+      await processSystemEvents({ enqueue: (taskId, priority) => enqueueTask(boss, taskId, priority) });
       await runMaintenance();
     } catch (error) {
       logger.error("Worker maintenance failed", { message: error instanceof Error ? error.message : "Unknown error" });
