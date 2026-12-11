@@ -11,6 +11,7 @@ import { GET as getStanding, PUT as putStanding } from "../../apps/web/src/app/a
 import { GET as getSystemEvents } from "../../apps/web/src/app/api/v1/proactivity/system-events/route";
 import { GET as getNotifications } from "../../apps/web/src/app/api/v1/proactivity/notifications/route";
 import { GET as getRules, PUT as putRule } from "../../apps/web/src/app/api/v1/proactivity/rules/route";
+import { GET as getFindings } from "../../apps/web/src/app/api/v1/proactivity/findings/route";
 
 const ORIGIN = "http://127.0.0.1:3210";
 
@@ -48,6 +49,7 @@ describe("memory proactivity definitions", () => {
     expect(await (await getSystemEvents()).json()).toEqual([]);
     expect(await (await getNotifications()).json()).toEqual([]);
     expect(await (await getRules()).json()).toEqual([]);
+    expect(await (await getFindings(requestFor("/api/v1/proactivity/findings"))).json()).toEqual([]);
   });
 
   it("creates and lists a schedule", async () => {
@@ -106,6 +108,7 @@ describe("memory proactivity definitions", () => {
     expect(parseCron("0 1-5 * * *")).toMatchObject({ hour: [1, 2, 3, 4, 5] });
     expect(parseCron("0 1-5/2 * * *")).toMatchObject({ hour: [1, 3, 5] });
     expect(parseCron("0 5-1 * * *")).toBeNull();
+    expect(parseCron("0 22 * * 7")).toMatchObject({ dow: [0] });
   });
 
   it("validates proactivity contract schemas", () => {
@@ -117,10 +120,10 @@ describe("memory proactivity definitions", () => {
     expect(missing.status).toBe(422);
     const bad = await postReminder(requestFor("/api/v1/proactivity/reminders", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "RECURRING", recurrence: "nope" }) }));
     expect(bad.status).toBe(422);
-    const ok = await postReminder(requestFor("/api/v1/proactivity/reminders", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "RECURRING", recurrence: "*/5 * * * *" }) }));
+    const ok = await postReminder(requestFor("/api/v1/proactivity/reminders", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "RECURRING", title: "Check inbox", message: "Triage new mail.", recurrence: "*/5 * * * *" }) }));
     expect(ok.status).toBe(201);
     const body = await ok.json();
-    expect(body.reminder.recurrence).toEqual({ cron: "*/5 * * * *" });
+    expect(body.reminder).toMatchObject({ title: "Check inbox", message: "Triage new mail.", recurrence: { cron: "*/5 * * * *" } });
   });
 
   it("persists automation rule match and params", async () => {

@@ -31,6 +31,7 @@ describe("proactivity schedule tick", () => {
     await enqueueDueProactivityOccurrences(boss, { now });
     expect(enqueued.length).toBe(1);
     expect(enqueued[0]?.data).toMatchObject({ scheduleId: expect.any(String), occurrenceKey: expect.any(String) });
+    expect(enqueued[0]?.options).toMatchObject({ singletonKey: (enqueued[0]?.data as { occurrenceKey: string }).occurrenceKey });
     expect(await db.proactivityScheduleOccurrence.count()).toBe(1);
     await enqueueDueProactivityOccurrences(boss, { now });
     expect(await db.proactivityScheduleOccurrence.count()).toBe(1);
@@ -46,12 +47,15 @@ describe("proactivity schedule tick", () => {
     expect(enqueued.length).toBe(1);
   });
 
-  it("does not backfill an entire 24h lookback for a newly created schedule", async () => {
+  it("catches up a backlogged schedule exactly once", async () => {
     const now = new Date(2026, 11, 10, 13, 0, 0);
     await db.proactivitySchedule.create({ data: { name: "Every minute", cron: "* * * * *", enabled: true, createdAt: new Date(2026, 11, 10, 12, 58, 0) } });
-    const { boss } = fakeBoss();
+    const { boss, enqueued } = fakeBoss();
     await enqueueDueProactivityOccurrences(boss, { now });
-    expect(await db.proactivityScheduleOccurrence.count()).toBe(3);
+    expect(await db.proactivityScheduleOccurrence.count()).toBe(1);
+    expect(enqueued.length).toBe(1);
+    const occurrence = await db.proactivityScheduleOccurrence.findFirstOrThrow();
+    expect(occurrence.occurrenceKey).toBe(`${occurrence.scheduleId}:${new Date(2026, 11, 10, 13, 0, 0).toISOString()}`);
   });
 
   it("matches day-of-month or day-of-week like standard cron", async () => {
@@ -85,6 +89,16 @@ describe("proactivity schedule tick", () => {
     expect((await db.proactivityScheduleOccurrence.findFirstOrThrow({ where: { scheduleId: `reminder:${reminder.id}` } })).status).toBe("ENQUEUED");
   });
 
+  it("reconciles a recorded-but-active one-time reminder without re-enqueueing", async () => {
+    const reminder = await db.proactivityReminder.create({ data: { kind: "ONE_TIME", dueAt: new Date("2026-12-10T00:00:00.000Z") } });
+    const occurrenceKey = `reminder:${reminder.id}:2026-12-10T00:00:00.000Z`;
+    await db.proactivityScheduleOccurrence.create({ data: { scheduleId: `reminder:${reminder.id}`, occurrenceKey, status: "ENQUEUED" } });
+    const { boss, enqueued } = fakeBoss();
+    await enqueueDueProactivityOccurrences(boss, { now: new Date("2026-12-10T13:00:00.000Z") });
+    expect(enqueued).toEqual([]);
+    expect((await db.proactivityReminder.findUniqueOrThrow({ where: { id: reminder.id } })).status).toBe("COMPLETED");
+  });
+
   it("does not enqueue a completed one-time reminder", async () => {
     await db.proactivityReminder.create({ data: { kind: "ONE_TIME", dueAt: new Date("2026-12-10T00:00:00.000Z"), status: "COMPLETED" } });
     const { boss, enqueued } = fakeBoss();
@@ -105,8 +119,8 @@ describe("proactivity schedule tick", () => {
   });
 
   it("re-enqueues a pending occurrence exactly once after a restart", async () => {
-    const schedule = await db.proactivitySchedule.create({ data: { name: "Paused", cron: "0 12 * * *", enabled: false } });
-    const occurrenceKey = `${schedule.id}:2026-12-10T12:00:00.000Z`;
+    const schedule = await db.proactivitySchedule.create({ data: { name: "Active", cron: "0 12 * * *", enabled: true, createdAt: new Date(2026, 11, 9) } });
+    const occurrenceKey = `${schedule.id}:${new Date(2026, 11, 10, 12, 0, 0).toISOString()}`;
     await db.proactivityScheduleOccurrence.create({ data: { scheduleId: schedule.id, occurrenceKey, status: "PENDING" } });
     const { boss, enqueued } = fakeBoss();
     await enqueueDueProactivityOccurrences(boss, { now: new Date("2026-12-10T13:00:00.000Z") });
@@ -116,5 +130,15 @@ describe("proactivity schedule tick", () => {
     expect(occurrence.status).toBe("ENQUEUED");
     await enqueueDueProactivityOccurrences(boss, { now: new Date("2026-12-10T13:00:00.000Z") });
     expect(enqueued.length).toBe(1);
+  });
+
+  it("skips a pending occurrence whose schedule is disabled", async () => {
+    const schedule = await db.proactivitySchedule.create({ data: { name: "Paused", cron: "0 12 * * *", enabled: false } });
+    const occurrenceKey = `${schedule.id}:2026-12-10T12:00:00.000Z`;
+    await db.proactivityScheduleOccurrence.create({ data: { scheduleId: schedule.id, occurrenceKey, status: "PENDING" } });
+    const { boss, enqueued } = fakeBoss();
+    await enqueueDueProactivityOccurrences(boss, { now: new Date("2026-12-10T13:00:00.000Z") });
+    expect(enqueued).toEqual([]);
+    expect((await db.proactivityScheduleOccurrence.findUniqueOrThrow({ where: { occurrenceKey } })).status).toBe("SKIPPED");
   });
 });

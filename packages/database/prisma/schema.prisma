@@ -573,6 +573,8 @@ model ProactivitySchedule {
 model ProactivityReminder {
   id           String   @id @default(cuid())
   kind         ProactivityReminderKind
+  title        String   @default("Reminder")
+  message      String?  @db.Text
   dueAt        DateTime?
   recurrence   Json?
   sourceTaskId String?

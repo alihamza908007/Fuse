@@ -90,7 +90,10 @@ export async function createNotification(input: NotificationInput, deps?: Notifi
 export async function deliverDueNotifications(deps?: NotificationDeps): Promise<number> {
   const now = deps?.now ?? new Date();
   const quietHours = await getProactivityQuietHours();
-  const pending = await db.proactivityNotification.findMany();
+  const pending = await db.proactivityNotification.findMany({
+    where: { delivered: { path: ["inApp"], equals: false } },
+    orderBy: { createdAt: "asc" }
+  });
   const notify = deps?.notify ?? notifyToMac;
   let delivered = 0;
   for (const record of pending) {

@@ -3,7 +3,7 @@ import { db } from "../../packages/database/src";
 import type { Job } from "pg-boss";
 import { processSystemEvents } from "../../apps/worker/src/event-engine";
 import { handleProactivityJob } from "../../apps/worker/src/proactivity-handler";
-import { emitTaskStatusEvent } from "../../apps/worker/src/system-events";
+import { emitTaskStatusEvent, reconcileTaskStatusEvents } from "../../apps/worker/src/system-events";
 
 async function createEvent(overrides: Partial<{ sourceType: string; sourceId: string; kind: string; status: "PENDING" | "PROCESSING" | "PROCESSED" | "FAILED" }> = {}) {
   return db.systemEvent.create({
@@ -204,12 +204,21 @@ describe("proactivity event engine", () => {
     expect(occurrence.status).toBe("PROCESSED");
   });
 
-  it("consumes a reminder job into a notification and a system event", async () => {
-    const reminder = await db.proactivityReminder.create({ data: { kind: "ONE_TIME", dueAt: new Date("2026-12-10T12:00:00.000Z") } });
+  it("consumes a reminder job into a titled notification and a system event", async () => {
+    const reminder = await db.proactivityReminder.create({ data: { kind: "ONE_TIME", title: "Stand up", message: "Move for five minutes.", dueAt: new Date("2026-12-10T12:00:00.000Z") } });
     const occurrenceKey = `reminder:${reminder.id}:2026-12-10T12:00:00.000Z`;
     await db.proactivityScheduleOccurrence.create({ data: { scheduleId: `reminder:${reminder.id}`, occurrenceKey } });
     await handleProactivityJob(job({ reminderId: reminder.id, occurrenceKey }));
-    expect(await db.proactivityNotification.count()).toBe(1);
+    const notifications = await db.proactivityNotification.findMany();
+    expect(notifications).toHaveLength(1);
+    expect(notifications[0]).toMatchObject({ title: "Stand up", message: "Move for five minutes." });
+    expect(await db.systemEvent.count()).toBe(1);
+  });
+
+  it("reconciles terminal task events missed by the handler", async () => {
+    await db.task.create({ data: { instruction: "do things", status: "FAILED", completedAt: new Date() } });
+    expect(await reconcileTaskStatusEvents()).toBe(1);
+    expect(await reconcileTaskStatusEvents()).toBe(0);
     expect(await db.systemEvent.count()).toBe(1);
   });
 

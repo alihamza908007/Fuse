@@ -66,13 +66,15 @@ export function parseCron(expr: string): CronFields | null {
   const hour = parseField(hourPart, 0, 23);
   const dom = parseField(domPart, 1, 31);
   const month = parseField(monthPart, 1, 12);
-  const dow = parseField(dowPart, 0, 6);
+  const rawDow = parseField(dowPart, 0, 7);
   if ((!isWildcard(minutePart) && minute === null) ||
       (!isWildcard(hourPart) && hour === null) ||
       (!isWildcard(domPart) && dom === null) ||
       (!isWildcard(monthPart) && month === null) ||
-      (!isWildcard(dowPart) && dow === null)) {
+      (!isWildcard(dowPart) && rawDow === null)) {
     return null;
   }
+  // Standard cron accepts 7 as an alias for Sunday.
+  const dow = rawDow === null ? null : [...new Set(rawDow.map((value) => (value === 7 ? 0 : value)))].sort((a, b) => a - b);
   return { minute: minute ?? [], hour: hour ?? [], dom, month, dow };
 }

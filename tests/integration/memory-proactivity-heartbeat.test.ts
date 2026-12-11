@@ -93,4 +93,10 @@ describe("proactivity heartbeat", () => {
     expect(findings).toHaveLength(1);
     expect(findings[0]).toMatchObject({ state: "OPEN", resolvedAt: null });
   });
+
+  it("does not report a recurring reminder as due just because it has a dueAt", async () => {
+    await db.proactivityReminder.create({ data: { kind: "RECURRING", dueAt: new Date("2026-01-01T00:00:00.000Z"), recurrence: { cron: "0 12 * * *" } } });
+    await runProactivityHeartbeat();
+    expect(await db.proactivityFinding.count()).toBe(0);
+  });
 });

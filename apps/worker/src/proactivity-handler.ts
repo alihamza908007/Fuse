@@ -12,11 +12,15 @@ import { emitSystemEvent } from "./system-events";
 export async function handleProactivityJob(job: Job<ProactivityJobData>): Promise<void> {
   const data = ProactivityJobSchema.parse(job.data);
   if ("reminderId" in data) {
+    const reminder = await db.proactivityReminder.findUnique({
+      where: { id: data.reminderId },
+      select: { title: true, message: true }
+    });
     await createNotification({
       dedupeKey: `${data.occurrenceKey}:reminder`,
       severity: "INFO",
-      title: "Reminder",
-      message: `Reminder ${data.reminderId} is due.`
+      title: reminder?.title ?? "Reminder",
+      message: reminder?.message ?? `Reminder ${data.reminderId} is due.`
     });
     await emitSystemEvent({
       sourceType: "REMINDER",

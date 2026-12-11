@@ -11,6 +11,7 @@ import { failMemoryDreamFromDlq, handleMemoryDream } from "./dream-handler";
 import { reconcileDreamRuns, scheduleDueDreamRun } from "./dream-scheduler";
 import { runProactivityHeartbeat } from "./heartbeat-checks";
 import { processSystemEvents } from "./event-engine";
+import { reconcileTaskStatusEvents } from "./system-events";
 import { enqueueDueProactivityOccurrences } from "./proactivity-scheduler";
 import { failProactivityOccurrenceFromDlq, handleProactivityJob } from "./proactivity-handler";
 import { reconcileQueuedWork, runMaintenance } from "./maintenance";
@@ -107,20 +108,24 @@ async function main(): Promise<void> {
     await failProactivityOccurrenceFromDlq(job);
   });
 
-  const maintain = async () => {
+  const step = async (name: string, run: () => Promise<unknown>) => {
     try {
-      const dreamEnqueue = (dreamRunId: string) => enqueueMemoryDream(boss, dreamRunId);
-      await reconcileDreamRuns({ enqueue: dreamEnqueue });
-      await scheduleDueDreamRun({ enqueue: dreamEnqueue });
-      await enqueueDueProactivityOccurrences(boss);
-      await runProactivityHeartbeat();
-      await reconcileQueuedWork(boss);
-      await deliverDueNotifications();
-      await processSystemEvents({ enqueue: (taskId, priority) => enqueueTask(boss, taskId, priority) });
-      await runMaintenance();
+      await run();
     } catch (error) {
-      logger.error("Worker maintenance failed", { message: error instanceof Error ? error.message : "Unknown error" });
+      logger.error(`Worker maintenance step failed: ${name}`, { message: error instanceof Error ? error.message : "Unknown error" });
     }
+  };
+  const maintain = async () => {
+    const dreamEnqueue = (dreamRunId: string) => enqueueMemoryDream(boss, dreamRunId);
+    await step("dream-reconcile", () => reconcileDreamRuns({ enqueue: dreamEnqueue }));
+    await step("dream-schedule", () => scheduleDueDreamRun({ enqueue: dreamEnqueue }));
+    await step("proactivity-schedule", () => enqueueDueProactivityOccurrences(boss));
+    await step("proactivity-heartbeat", () => runProactivityHeartbeat());
+    await step("queued-work-reconcile", () => reconcileQueuedWork(boss));
+    await step("notification-delivery", () => deliverDueNotifications());
+    await step("task-event-reconcile", () => reconcileTaskStatusEvents());
+    await step("event-engine", () => processSystemEvents({ enqueue: (taskId, priority) => enqueueTask(boss, taskId, priority) }));
+    await step("maintenance", () => runMaintenance());
   };
   await maintain();
   const maintenanceTimer = setInterval(() => {

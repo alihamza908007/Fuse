@@ -11,6 +11,8 @@ export const ProactivityScheduleSchema = z.object({
 export const ProactivityReminderSchema = z.object({
   id: z.string().min(1).max(100),
   kind: z.enum(["ONE_TIME", "RECURRING"]),
+  title: z.string().min(1).max(200).optional(),
+  message: z.string().max(2000).nullable().optional(),
   dueAt: z.date().optional(),
   recurrence: z.unknown().optional(),
   source: z.object({ type: z.enum(["TASK", "MESSAGE"]), id: z.string().min(1) }).optional(),

@@ -16,10 +16,14 @@ export type {
   WorkerHeartbeat
 } from "@prisma/client";
 export type {
+  AutomationRule,
+  ProactivityFinding,
   ProactivityNotification,
-  ProactivitySchedule,
   ProactivityReminder,
+  ProactivitySchedule,
   ProactivityScheduleOccurrence,
+  ProactivityStoredIntent,
+  StandingInstruction,
   SystemEvent
 } from "@prisma/client";
 export { checkDatabase } from "./health";

@@ -59,7 +59,7 @@ export async function runProactivityHeartbeat(): Promise<ProactivityHeartbeatRes
     await track({ condition: "task_failed", sourceType: "TASK", sourceId: task.id, message: `Task ${task.id} has status FAILED.` });
   }
 
-  const dueReminders = await db.proactivityReminder.findMany({ where: { status: "ACTIVE", dueAt: { lte: now } } });
+  const dueReminders = await db.proactivityReminder.findMany({ where: { kind: "ONE_TIME", status: "ACTIVE", dueAt: { lte: now } } });
   for (const reminder of dueReminders) {
     await track({ condition: "reminder_due", sourceType: "REMINDER", sourceId: reminder.id, message: `Reminder ${reminder.id} is due.` });
   }

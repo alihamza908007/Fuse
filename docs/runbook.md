@@ -72,5 +72,8 @@ The migration enables `vector`; setup verification fails if it is missing.
 - **Phase 0 — Foundation:** setup, service APIs/UI, docs and verification. Workspace initialization still requires approval in Setup. See `docs/phase-reports/phase-0.md`.
 - **Phase 1 — Memory core:** implementation verified; assign an embedding model and run Reindex memory to populate the live index. See `docs/phase-reports/phase-1.md`.
 - **Phase 2 — Conversation and agent:** durable runs, retrieval-backed context, tools, streaming, regeneration and extraction proposals. Phase 2 depends on Phase 1 memory services.
+- **Phase 3 — Durable tasks:** queueing, steps, checkpoints, retries, pause/resume/cancel, restart recovery, approvals and the artifact sandbox. See `docs/phase-reports/phase-3.md`.
+- **Phase 4 — Dreaming:** scheduled and manual consolidation, proposals, conflict detection, run inspection and guarded rollback. See `docs/phase-reports/phase-4.md`.
+- **Phase 5 — Proactivity:** schedules, reminders, standing instructions, heartbeats, SystemEvent rules, notification dedupe/quiet hours and the Automation Center. See `docs/phase-reports/phase-5.md`. Native macOS notifications are opt-in via `FUSE_MACOS_NOTIFICATIONS=1` (in-app delivery remains the default and every native notification is also recorded in-app).
 
-The durable task queue, dreaming, schedules, proactivity, skills/MCP and final hardening/evaluation remain later roadmap phases.
+Skills/MCP (Phase 6), product polish (Phase 7) and hardening/evaluation (Phase 8) remain later roadmap phases.
