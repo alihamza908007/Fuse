@@ -604,9 +604,11 @@ model SystemEvent {
   result         Json?
   idempotencyKey String?  @unique
   createdAt      DateTime @default(now())
+  claimedAt      DateTime?
   processedAt    DateTime?
 
   @@index([status])
+  @@index([status, claimedAt])
 }
 
 model ProactivityNotification {
@@ -631,6 +633,8 @@ model ProactivityFinding {
   state      ProactivityFindingState @default(OPEN)
   createdAt  DateTime @default(now())
   resolvedAt DateTime?
+
+  @@unique([condition, sourceType, sourceId])
 }
 
 model AutomationRule {

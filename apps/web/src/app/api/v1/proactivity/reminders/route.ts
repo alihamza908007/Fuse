@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { db, recordAuditEvent } from "@fuse/database";
+import { parseCron } from "@fuse/contracts";
 import { isSameOriginMutation } from "../../../../../lib/local-origin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const CreateInput = z.object({ kind: z.enum(["ONE_TIME", "RECURRING"]), dueAt: z.string().datetime({ offset: true }).optional(), source: z.object({ type: z.enum(["TASK", "MESSAGE"]), id: z.string().min(1) }).optional() }).strict();
+const CreateInput = z.object({ kind: z.enum(["ONE_TIME", "RECURRING"]), dueAt: z.string().datetime({ offset: true }).optional(), recurrence: z.string().min(1).optional(), source: z.object({ type: z.enum(["TASK", "MESSAGE"]), id: z.string().min(1) }).optional() }).strict();
 
 const UpdateInput = z.object({ id: z.string().min(1).max(100), status: z.enum(["ACTIVE", "COMPLETED", "DISMISSED"]) }).strict();
 
@@ -18,10 +19,13 @@ export async function POST(request: Request) {
   const parsed = CreateInput.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: { code: "INVALID_REMINDER", message: "Reminder fields are invalid." } }, { status: 422 });
   if (parsed.data.kind === "ONE_TIME" && !parsed.data.dueAt) return Response.json({ error: { code: "INVALID_REMINDER", message: "A one-time reminder requires dueAt." } }, { status: 422 });
+  if (parsed.data.kind === "RECURRING" && !parsed.data.recurrence) return Response.json({ error: { code: "INVALID_REMINDER", message: "A recurring reminder requires a cron recurrence." } }, { status: 422 });
+  if (parsed.data.recurrence && !parseCron(parsed.data.recurrence)) return Response.json({ error: { code: "INVALID_CRON", message: "Reminder recurrence is not supported." } }, { status: 422 });
   const reminder = await db.proactivityReminder.create({
     data: {
       kind: parsed.data.kind,
       dueAt: parsed.data.dueAt ? new Date(parsed.data.dueAt) : null,
+      recurrence: parsed.data.recurrence ? { cron: parsed.data.recurrence } : undefined,
       sourceTaskId: parsed.data.source?.type === "TASK" ? parsed.data.source.id : null,
       sourceMessageId: parsed.data.source?.type === "MESSAGE" ? parsed.data.source.id : null
     }

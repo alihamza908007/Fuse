@@ -6,13 +6,42 @@ export interface CronFields {
   dow: number[] | null;
 }
 
-function parseField(part: string, max: number): number[] | null {
+function parseField(part: string, min: number, max: number): number[] | null {
   if (part === "*") return null;
-  const values = part.split(",");
-  for (const value of values) {
-    if (!/^\d+$/.test(value) || Number(value) > max) return null;
+  const values = new Set<number>();
+  for (const item of part.split(",")) {
+    if (item === "") return null;
+    const [rangePart, stepPart, extra] = item.split("/");
+    if (extra !== undefined || rangePart === undefined) return null;
+    let step = 1;
+    if (stepPart !== undefined) {
+      if (!/^\d+$/.test(stepPart)) return null;
+      step = Number(stepPart);
+      if (step < 1) return null;
+    }
+    let start: number;
+    let end: number;
+    if (rangePart === "*") {
+      start = min;
+      end = max;
+    } else {
+      const bounds = rangePart.split("-");
+      if (bounds.length === 1) {
+        if (!/^\d+$/.test(bounds[0]!)) return null;
+        start = Number(bounds[0]);
+        end = stepPart === undefined ? start : max;
+      } else if (bounds.length === 2) {
+        if (!/^\d+$/.test(bounds[0]!) || !/^\d+$/.test(bounds[1]!)) return null;
+        start = Number(bounds[0]);
+        end = Number(bounds[1]);
+      } else {
+        return null;
+      }
+    }
+    if (start < min || end > max || start > end) return null;
+    for (let value = start; value <= end; value += step) values.add(value);
   }
-  return values.map((value) => Number(value));
+  return [...values].sort((a, b) => a - b);
 }
 
 function isWildcard(part: string): boolean {
@@ -21,6 +50,7 @@ function isWildcard(part: string): boolean {
 
 /**
  * Parses the standard 5-field cron syntax (minute hour day-of-month month day-of-week).
+ * Supports wildcards, comma lists, ranges (`1-5`) and steps (`*\/5`, `1-5/2`).
  * Wildcard fields are reported as null; anything unparseable returns null.
  */
 export function parseCron(expr: string): CronFields | null {
@@ -32,11 +62,11 @@ export function parseCron(expr: string): CronFields | null {
   const domPart = parts[2]!;
   const monthPart = parts[3]!;
   const dowPart = parts[4]!;
-  const minute = parseField(minutePart, 59);
-  const hour = parseField(hourPart, 23);
-  const dom = parseField(domPart, 31);
-  const month = parseField(monthPart, 12);
-  const dow = parseField(dowPart, 6);
+  const minute = parseField(minutePart, 0, 59);
+  const hour = parseField(hourPart, 0, 23);
+  const dom = parseField(domPart, 1, 31);
+  const month = parseField(monthPart, 1, 12);
+  const dow = parseField(dowPart, 0, 6);
   if ((!isWildcard(minutePart) && minute === null) ||
       (!isWildcard(hourPart) && hour === null) ||
       (!isWildcard(domPart) && dom === null) ||

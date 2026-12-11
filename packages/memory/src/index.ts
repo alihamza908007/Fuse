@@ -21,6 +21,7 @@ export {
   isQuietHoursActive,
   resolveDreamWindow,
   setMemoryDreamSchedule,
+  setProactivityQuietHours,
   ProactivityQuietHoursSchema
 } from "./schedule";
 export type { MemoryDreamSchedule, ProactivityQuietHours } from "./schedule";

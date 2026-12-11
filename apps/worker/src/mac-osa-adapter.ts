@@ -13,11 +13,22 @@ export function isMacOsAdapterEnabled(): boolean {
   return process.env.FUSE_MACOS_NOTIFICATIONS === "1";
 }
 
+/** Escapes a value for an AppleScript string literal. */
+function appleScriptString(value: string): string {
+  const escaped = value
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/\r/g, "\\r")
+    .replace(/\n/g, "\\n")
+    .replace(/\t/g, "\\t");
+  return `"${escaped}"`;
+}
+
 export async function notifyToMac({ title, message }: { title: string; message: string }): Promise<void> {
   if (!isMacOsAdapterEnabled()) {
     logger.info("macOS adapter disabled; skipping native notification", { title });
     return;
   }
-  const script = `display notification ${JSON.stringify(message)} with title ${JSON.stringify(title)}`;
+  const script = `display notification ${appleScriptString(message)} with title ${appleScriptString(title)}`;
   await execFileAsync("osascript", ["-e", script]);
 }

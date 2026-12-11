@@ -69,4 +69,28 @@ describe("proactivity heartbeat", () => {
     const rows = await db.proactivityFinding.findMany();
     expect(rows).toHaveLength(1);
   });
+
+  it("resolves a finding when its condition clears", async () => {
+    const task = await db.task.create({ data: { instruction: "do things", status: "FAILED" } });
+    await runProactivityHeartbeat();
+    expect((await db.proactivityFinding.findFirstOrThrow()).state).toBe("OPEN");
+    await db.task.update({ where: { id: task.id }, data: { status: "COMPLETED" } });
+    const result = await runProactivityHeartbeat();
+    const finding = await db.proactivityFinding.findFirstOrThrow();
+    expect(finding.state).toBe("RESOLVED");
+    expect(finding.resolvedAt).not.toBeNull();
+    expect(result.resolved).toBe(1);
+  });
+
+  it("reopens a resolved finding when the condition returns", async () => {
+    const task = await db.task.create({ data: { instruction: "do things", status: "FAILED" } });
+    await runProactivityHeartbeat();
+    await db.task.update({ where: { id: task.id }, data: { status: "COMPLETED" } });
+    await runProactivityHeartbeat();
+    await db.task.update({ where: { id: task.id }, data: { status: "FAILED" } });
+    await runProactivityHeartbeat();
+    const findings = await db.proactivityFinding.findMany();
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({ state: "OPEN", resolvedAt: null });
+  });
 });

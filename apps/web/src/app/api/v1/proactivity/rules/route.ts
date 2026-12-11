@@ -20,9 +20,14 @@ export async function PUT(request: Request) {
   if (id) {
     const existing = await db.automationRule.findUnique({ where: { id } });
     if (!existing) return Response.json({ error: { code: "NOT_FOUND", message: "Rule not found." } }, { status: 404 });
-    rule = await db.automationRule.update({ where: { id }, data: { name: data.name, action: data.action, priority: data.priority, enabled: data.enabled } });
+    rule = await db.automationRule.update({
+      where: { id },
+      data: { name: data.name, action: data.action, match: (data.match ?? null) as never, params: (data.params ?? null) as never, priority: data.priority, enabled: data.enabled }
+    });
   } else {
-    rule = await db.automationRule.create({ data: { name: data.name, action: data.action, priority: data.priority, enabled: data.enabled } });
+    rule = await db.automationRule.create({
+      data: { name: data.name, action: data.action, match: (data.match ?? null) as never, params: (data.params ?? null) as never, priority: data.priority, enabled: data.enabled }
+    });
   }
   await recordAuditEvent({ actor: "user", action: "automation_rule_saved", targetType: "automation_rule", targetId: rule.id, metadata: { name: rule.name } }).catch(() => undefined);
   return Response.json({ rule });

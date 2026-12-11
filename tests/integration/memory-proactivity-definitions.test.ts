@@ -10,7 +10,7 @@ import { GET as getReminders, POST as postReminder, PUT as putReminder } from ".
 import { GET as getStanding, PUT as putStanding } from "../../apps/web/src/app/api/v1/proactivity/standing-instructions/route";
 import { GET as getSystemEvents } from "../../apps/web/src/app/api/v1/proactivity/system-events/route";
 import { GET as getNotifications } from "../../apps/web/src/app/api/v1/proactivity/notifications/route";
-import { GET as getRules } from "../../apps/web/src/app/api/v1/proactivity/rules/route";
+import { GET as getRules, PUT as putRule } from "../../apps/web/src/app/api/v1/proactivity/rules/route";
 
 const ORIGIN = "http://127.0.0.1:3210";
 
@@ -65,8 +65,10 @@ describe("memory proactivity definitions", () => {
   });
 
   it("rejects malformed schedule payloads", async () => {
-    const badCron = await putSchedule(put("/api/v1/proactivity/schedules", { name: "X", cron: "not a cron" }));
+    const badCron = await putSchedule(put("/api/v1/proactivity/schedules", { name: "X", cron: "not a cron", enabled: true }));
     expect(badCron.status).toBe(422);
+    const unsupported = await putSchedule(put("/api/v1/proactivity/schedules", { name: "X", cron: "0 25 * * *", enabled: true }));
+    expect(unsupported.status).toBe(422);
     const missing = await putSchedule(put("/api/v1/proactivity/schedules", { cron: "0 2 * * *" }));
     expect(missing.status).toBe(422);
   });
@@ -100,9 +102,34 @@ describe("memory proactivity definitions", () => {
   it("parses valid crons and rejects invalid ones", () => {
     expect(parseCron("0 2 * * *")).toMatchObject({ minute: [0], hour: [2] });
     expect(parseCron("bad")).toBeNull();
+    expect(parseCron("*/5 * * * *")).toMatchObject({ minute: [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55] });
+    expect(parseCron("0 1-5 * * *")).toMatchObject({ hour: [1, 2, 3, 4, 5] });
+    expect(parseCron("0 1-5/2 * * *")).toMatchObject({ hour: [1, 3, 5] });
+    expect(parseCron("0 5-1 * * *")).toBeNull();
   });
 
   it("validates proactivity contract schemas", () => {
     expect(ProactivityScheduleSchema.safeParse({ name: "X" }).success).toBe(false);
+  });
+
+  it("requires a valid cron recurrence for recurring reminders", async () => {
+    const missing = await postReminder(requestFor("/api/v1/proactivity/reminders", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "RECURRING" }) }));
+    expect(missing.status).toBe(422);
+    const bad = await postReminder(requestFor("/api/v1/proactivity/reminders", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "RECURRING", recurrence: "nope" }) }));
+    expect(bad.status).toBe(422);
+    const ok = await postReminder(requestFor("/api/v1/proactivity/reminders", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "RECURRING", recurrence: "*/5 * * * *" }) }));
+    expect(ok.status).toBe(201);
+    const body = await ok.json();
+    expect(body.reminder.recurrence).toEqual({ cron: "*/5 * * * *" });
+  });
+
+  it("persists automation rule match and params", async () => {
+    const response = await putRule(put("/api/v1/proactivity/rules", {
+      name: "Retry failures", action: "CREATE_TASK", priority: 5, enabled: true,
+      match: { kind: "task_failed" }, params: { instruction: "Retry the task" }
+    }));
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.rule).toMatchObject({ match: { kind: "task_failed" }, params: { instruction: "Retry the task" } });
   });
 });

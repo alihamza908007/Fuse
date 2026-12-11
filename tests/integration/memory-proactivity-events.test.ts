@@ -1,11 +1,18 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { db } from "../../packages/database/src";
+import type { Job } from "pg-boss";
 import { processSystemEvents } from "../../apps/worker/src/event-engine";
+import { handleProactivityJob } from "../../apps/worker/src/proactivity-handler";
+import { emitTaskStatusEvent } from "../../apps/worker/src/system-events";
 
 async function createEvent(overrides: Partial<{ sourceType: string; sourceId: string; kind: string; status: "PENDING" | "PROCESSING" | "PROCESSED" | "FAILED" }> = {}) {
   return db.systemEvent.create({
     data: { sourceType: "TASK", sourceId: "task-1", kind: "task_failed", ...overrides }
   });
+}
+
+function job(data: unknown) {
+  return { data } as unknown as Job<{ scheduleId?: string; reminderId?: string; occurrenceKey: string }>;
 }
 
 async function createRule(overrides: Partial<{ name: string; action: "IGNORE" | "STORE" | "CREATE_TASK" | "RECOMMEND" | "NOTIFY" | "REQUEST_APPROVAL"; match: unknown; params: unknown; priority: number; enabled: boolean }> = {}) {
@@ -153,6 +160,57 @@ describe("proactivity event engine", () => {
     expect(await db.task.count()).toBe(0);
     const row = await db.systemEvent.findUniqueOrThrow({ where: { id: event.id } });
     expect(row.status).toBe("FAILED");
+  });
+
+
+  it("does not duplicate work when two engine passes overlap", async () => {
+    await createEvent();
+    await createRule({ action: "NOTIFY" });
+    await Promise.all([processSystemEvents(), processSystemEvents()]);
+    expect(await db.proactivityNotification.count()).toBe(1);
+    const rows = await db.systemEvent.findMany();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.status).toBe("PROCESSED");
+  });
+
+  it("sets an expiry on engine-created approvals", async () => {
+    await createEvent();
+    await createRule({ action: "REQUEST_APPROVAL" });
+    await processSystemEvents({ now: new Date("2026-12-10T12:00:00.000Z") });
+    const approval = await db.approval.findFirstOrThrow();
+    expect(approval.expiresAt?.toISOString()).toBe("2026-12-11T12:00:00.000Z");
+  });
+
+  it("emits exactly one system event per task status", async () => {
+    const task = await db.task.create({ data: { instruction: "do things" } });
+    await emitTaskStatusEvent(task.id, "FAILED");
+    await emitTaskStatusEvent(task.id, "FAILED");
+    const events = await db.systemEvent.findMany();
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ sourceType: "TASK", sourceId: task.id, kind: "task_failed", idempotencyKey: `task:${task.id}:FAILED` });
+  });
+
+  it("consumes a schedule job into one system event and processes the occurrence", async () => {
+    const schedule = await db.proactivitySchedule.create({ data: { name: "S", cron: "0 12 * * *" } });
+    const occurrenceKey = `${schedule.id}:2026-12-10T12:00:00.000Z`;
+    await db.proactivityScheduleOccurrence.create({ data: { scheduleId: schedule.id, occurrenceKey } });
+    const payload = { scheduleId: schedule.id, occurrenceKey };
+    await handleProactivityJob(job(payload));
+    await handleProactivityJob(job(payload));
+    const events = await db.systemEvent.findMany();
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ sourceType: "SCHEDULE", sourceId: schedule.id, kind: "schedule_fired" });
+    const occurrence = await db.proactivityScheduleOccurrence.findUniqueOrThrow({ where: { occurrenceKey } });
+    expect(occurrence.status).toBe("PROCESSED");
+  });
+
+  it("consumes a reminder job into a notification and a system event", async () => {
+    const reminder = await db.proactivityReminder.create({ data: { kind: "ONE_TIME", dueAt: new Date("2026-12-10T12:00:00.000Z") } });
+    const occurrenceKey = `reminder:${reminder.id}:2026-12-10T12:00:00.000Z`;
+    await db.proactivityScheduleOccurrence.create({ data: { scheduleId: `reminder:${reminder.id}`, occurrenceKey } });
+    await handleProactivityJob(job({ reminderId: reminder.id, occurrenceKey }));
+    expect(await db.proactivityNotification.count()).toBe(1);
+    expect(await db.systemEvent.count()).toBe(1);
   });
 
   it("does not reprocess events that are already terminal", async () => {

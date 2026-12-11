@@ -18,6 +18,8 @@ export interface EventEngineResult {
 
 /** A PROCESSING event older than this is assumed to belong to a crashed worker. */
 const STALE_PROCESSING_MS = 5 * 60 * 1000;
+/** Engine-requested approvals expire after 24 hours, matching task approvals. */
+const APPROVAL_TTL_MS = 24 * 60 * 60 * 1000;
 
 type RuleParams = {
   instruction?: string;
@@ -77,11 +79,20 @@ export async function processSystemEvents(deps?: EventEngineDeps): Promise<Event
   const staleBefore = new Date(now.getTime() - STALE_PROCESSING_MS);
   for (;;) {
     const candidate = await db.systemEvent.findFirst({
-      where: { OR: [{ status: "PENDING" }, { status: "PROCESSING", createdAt: { lt: staleBefore } }] },
+      where: {
+        OR: [
+          { status: "PENDING" },
+          { status: "PROCESSING", claimedAt: { lt: staleBefore } },
+          { status: "PROCESSING", claimedAt: null, createdAt: { lt: staleBefore } }
+        ]
+      },
       orderBy: { createdAt: "asc" }
     });
     if (!candidate) break;
-    const claimed = await db.systemEvent.updateMany({ where: { id: candidate.id, status: candidate.status }, data: { status: "PROCESSING" } });
+    const claimed =
+      candidate.status === "PENDING"
+        ? await db.systemEvent.updateMany({ where: { id: candidate.id, status: "PENDING" }, data: { status: "PROCESSING", claimedAt: now } })
+        : await db.systemEvent.updateMany({ where: { id: candidate.id, status: "PROCESSING", claimedAt: candidate.claimedAt }, data: { claimedAt: now } });
     if (claimed.count === 0) continue;
 
     const event = await db.systemEvent.findUniqueOrThrow({ where: { id: candidate.id } });
@@ -142,8 +153,9 @@ export async function processSystemEvents(deps?: EventEngineDeps): Promise<Event
             );
             break;
           case "REQUEST_APPROVAL": {
-            const pendingApprovals = await db.approval.findMany({ where: { kind: "ARTIFACT_WRITE", status: "PENDING" } });
-            const existingApproval = pendingApprovals.find((row) => (row.payload as { eventId?: string } | null)?.eventId === event.id);
+            const existingApproval = await db.approval.findFirst({
+              where: { kind: "ARTIFACT_WRITE", payload: { path: ["eventId"], equals: event.id } }
+            });
             if (existingApproval) {
               result = { approvalId: existingApproval.id };
               break;
@@ -153,7 +165,8 @@ export async function processSystemEvents(deps?: EventEngineDeps): Promise<Event
                 kind: "ARTIFACT_WRITE",
                 status: "PENDING",
                 payload: { eventId: event.id, sourceType: event.sourceType, sourceId: event.sourceId, kind: event.kind },
-                reason: params.reason ?? null
+                reason: params.reason ?? null,
+                expiresAt: new Date(now.getTime() + APPROVAL_TTL_MS)
               }
             });
             await recordAuditEvent({

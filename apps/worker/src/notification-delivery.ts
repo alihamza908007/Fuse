@@ -21,17 +21,28 @@ export interface DeliveryStatus {
 
 export interface NotificationDeps {
   now?: Date;
+  notify?: (input: { title: string; message: string }) => Promise<void>;
 }
 
-async function deliverNotification(record: ProactivityNotification, now: Date): Promise<ProactivityNotification> {
+function isUniqueConstraintError(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "P2002";
+}
+
+async function deliverNotification(
+  record: ProactivityNotification,
+  now: Date,
+  notify: (input: { title: string; message: string }) => Promise<void>
+): Promise<ProactivityNotification> {
   const quietHours = await getProactivityQuietHours();
   const inApp = !isQuietHoursActive(now, quietHours);
   let macos = false;
   if (inApp && isMacOsAdapterEnabled()) {
-    await notifyToMac({ title: record.title, message: record.message }).catch((error: unknown) => {
+    try {
+      await notify({ title: record.title, message: record.message });
+      macos = true;
+    } catch (error) {
       logger.error("macOS notification failed", { id: record.id, message: error instanceof Error ? error.message : "Unknown error" });
-    });
-    macos = isMacOsAdapterEnabled();
+    }
   }
   const delivered = await db.proactivityNotification.update({
     where: { id: record.id },
@@ -60,10 +71,16 @@ export async function createNotification(input: NotificationInput, deps?: Notifi
   const existing = await db.proactivityNotification.findUnique({ where: { dedupeKey } });
   if (existing) return existing;
 
-  const record = await db.proactivityNotification.create({
-    data: { dedupeKey, severity, title, message, delivered: { inApp: false, macos: false } }
-  });
-  return deliverNotification(record, deps?.now ?? new Date());
+  let record: ProactivityNotification;
+  try {
+    record = await db.proactivityNotification.create({
+      data: { dedupeKey, severity, title, message, delivered: { inApp: false, macos: false } }
+    });
+  } catch (error) {
+    if (!isUniqueConstraintError(error)) throw error;
+    return db.proactivityNotification.findUniqueOrThrow({ where: { dedupeKey } });
+  }
+  return deliverNotification(record, deps?.now ?? new Date(), deps?.notify ?? notifyToMac);
 }
 
 /**
@@ -74,12 +91,13 @@ export async function deliverDueNotifications(deps?: NotificationDeps): Promise<
   const now = deps?.now ?? new Date();
   const quietHours = await getProactivityQuietHours();
   const pending = await db.proactivityNotification.findMany();
+  const notify = deps?.notify ?? notifyToMac;
   let delivered = 0;
   for (const record of pending) {
     const status = record.delivered as Partial<DeliveryStatus> | null;
     if (status?.inApp === true) continue;
     if (isQuietHoursActive(now, quietHours)) continue;
-    await deliverNotification(record, now);
+    await deliverNotification(record, now, notify);
     delivered += 1;
   }
   return delivered;

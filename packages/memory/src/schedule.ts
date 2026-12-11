@@ -32,10 +32,12 @@ export async function setMemoryDreamSchedule(input: unknown): Promise<MemoryDrea
 }
 
 /** Quiet hours schema: { enabled, start, end } with HH:mm values and overnight support. */
+const HHMMSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+
 export const ProactivityQuietHoursSchema = z.object({
   enabled: z.boolean().default(false),
-  start: z.string().regex(/^\d{2}:\d{2}$/),
-  end: z.string().regex(/^\d{2}:\d{2}$/)
+  start: HHMMSchema,
+  end: HHMMSchema
 }).strict();
 
 export type ProactivityQuietHours = z.infer<typeof ProactivityQuietHoursSchema>;
@@ -68,14 +70,16 @@ function minutesSinceMidnight(hhmm: string): number {
 }
 
 /**
- * Returns true when `now` falls inside the configured quiet window.
- * Overnight windows (end before start) wrap past midnight.
+ * Returns true when `now` falls inside the configured quiet window, evaluated
+ * in system-local time. Overnight windows (end before start) wrap past
+ * midnight. A window whose start equals its end is treated as empty.
  */
 export function isQuietHoursActive(now: Date, quietHours: ProactivityQuietHours): boolean {
   if (!quietHours.enabled) return false;
   const startMinutes = minutesSinceMidnight(quietHours.start);
   const endMinutes = minutesSinceMidnight(quietHours.end);
-  const currentMinutes = now.getUTCHours() * 60 + now.getUTCMinutes();
+  if (startMinutes === endMinutes) return false;
+  const currentMinutes = now.getHours() * 60 + now.getMinutes();
   if (endMinutes > startMinutes) {
     return currentMinutes >= startMinutes && currentMinutes < endMinutes;
   }

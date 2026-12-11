@@ -3,7 +3,7 @@ import { createLogger } from "@fuse/observability";
 import { db } from "@fuse/database";
 import { loadEnv } from "@fuse/config";
 import { OllamaClient } from "@fuse/ollama";
-import { QUEUE_NAMES, createBoss, enqueueMemoryDream, enqueueTask, stopBoss, AgentRunJobSchema, MemoryDreamJobSchema, TaskJobSchema, type AgentRunJobData, type MemoryDreamJobData, type TaskJobData } from "@fuse/queue";
+import { QUEUE_NAMES, createBoss, enqueueMemoryDream, enqueueTask, stopBoss, AgentRunJobSchema, MemoryDreamJobSchema, TaskJobSchema, type AgentRunJobData, type MemoryDreamJobData, type ProactivityJobData, type TaskJobData } from "@fuse/queue";
 import { failTaskFromDlq } from "@fuse/tasks";
 import { failAgentRunFromDlq, handleAgentRun } from "./run-handler";
 import { handleTask } from "./task-handler";
@@ -12,6 +12,7 @@ import { reconcileDreamRuns, scheduleDueDreamRun } from "./dream-scheduler";
 import { runProactivityHeartbeat } from "./heartbeat-checks";
 import { processSystemEvents } from "./event-engine";
 import { enqueueDueProactivityOccurrences } from "./proactivity-scheduler";
+import { failProactivityOccurrenceFromDlq, handleProactivityJob } from "./proactivity-handler";
 import { reconcileQueuedWork, runMaintenance } from "./maintenance";
 import { createNotification, deliverDueNotifications } from "./notification-delivery";
 
@@ -96,6 +97,14 @@ async function main(): Promise<void> {
     if (!job) return;
     const { taskId } = TaskJobSchema.parse(job.data);
     await failTaskFromDlq(taskId, dlqMessage(job));
+  });
+  await boss.work<ProactivityJobData>(QUEUE_NAMES.proactivity, { batchSize: 1 }, async ([job]) => {
+    if (!job) return;
+    await handleProactivityJob(job);
+  });
+  await boss.work<ProactivityJobData>(QUEUE_NAMES.proactivityDlq, { batchSize: 1 }, async ([job]) => {
+    if (!job) return;
+    await failProactivityOccurrenceFromDlq(job);
   });
 
   const maintain = async () => {

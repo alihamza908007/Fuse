@@ -4,6 +4,7 @@ import { StaleClaimError, type AgentHistoryMessage, type AgentTurnInput, type Ag
 import type { OllamaClient } from "@fuse/ollama";
 import { TaskJobSchema, type TaskJobData } from "@fuse/queue";
 import { claimTask, executeTask, heartbeatTask, visibleBranch, withClaim } from "@fuse/tasks";
+import { emitTaskStatusEvent } from "./system-events";
 
 export interface TaskHandlerDeps {
   workerId: string;
@@ -73,8 +74,10 @@ export async function handleTask(job: Job<TaskJobData>, deps: TaskHandlerDeps): 
       cancelSignal: cancelController.signal,
       runTurn: deps.runTurn
     });
+    await emitCurrentTaskStatus(taskId);
   } catch (error) {
     if (error instanceof StaleClaimError || job.signal.aborted) return;
+    await emitCurrentTaskStatus(taskId);
     throw error;
   } finally {
     clearInterval(heartbeat);
@@ -93,6 +96,13 @@ async function failClaimedTask(taskId: string, generation: number, message: stri
       data: { taskId, sequence: updated.logSequence, level: "error", type: "task.failed", message }
     });
   });
+  await emitCurrentTaskStatus(taskId);
+}
+
+/** Emits one terminal task-status event when the task reached a terminal state. */
+async function emitCurrentTaskStatus(taskId: string): Promise<void> {
+  const current = await db.task.findUnique({ where: { id: taskId }, select: { status: true } }).catch(() => null);
+  if (current) await emitTaskStatusEvent(taskId, current.status).catch(() => undefined);
 }
 
 /** Conversation history frozen at the task's source message, never live. */

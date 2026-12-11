@@ -19,7 +19,7 @@ export const ProactivityReminderSchema = z.object({
 
 export const SystemEventSchema = z.object({
   id: z.string().min(1).max(100),
-  sourceType: z.enum(["TASK", "MESSAGE", "AGENT_RUN", "APP"]),
+  sourceType: z.enum(["TASK", "MESSAGE", "AGENT_RUN", "APP", "SCHEDULE", "REMINDER"]),
   sourceId: z.string().min(1),
   kind: z.string().min(1),
   status: z.enum(["PENDING", "PROCESSING", "PROCESSED", "FAILED"]),
@@ -47,3 +47,12 @@ export const AutomationRuleSchema = z.object({
   priority: z.number().int(),
   enabled: z.boolean()
 });
+
+export const AutomationActionSchema = z.enum(["IGNORE", "STORE", "CREATE_TASK", "RECOMMEND", "NOTIFY", "REQUEST_APPROVAL"]);
+
+export const ProactivityJobSchema = z.union([
+  z.object({ scheduleId: z.string().min(1).max(100), occurrenceKey: z.string().min(1).max(300) }).strict(),
+  z.object({ reminderId: z.string().min(1).max(100), occurrenceKey: z.string().min(1).max(300) }).strict()
+]);
+
+export type ProactivityJobData = z.infer<typeof ProactivityJobSchema>;
