@@ -17,7 +17,10 @@ export {
   MEMORY_DREAM_SCHEDULE_KEY,
   MemoryDreamScheduleSchema,
   getMemoryDreamSchedule,
+  getProactivityQuietHours,
+  isQuietHoursActive,
   resolveDreamWindow,
-  setMemoryDreamSchedule
+  setMemoryDreamSchedule,
+  ProactivityQuietHoursSchema
 } from "./schedule";
-export type { MemoryDreamSchedule } from "./schedule";
+export type { MemoryDreamSchedule, ProactivityQuietHours } from "./schedule";

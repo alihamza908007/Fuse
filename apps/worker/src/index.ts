@@ -12,6 +12,7 @@ import { reconcileDreamRuns, scheduleDueDreamRun } from "./dream-scheduler";
 import { runProactivityHeartbeat } from "./heartbeat-checks";
 import { enqueueDueProactivityOccurrences } from "./proactivity-scheduler";
 import { reconcileQueuedWork, runMaintenance } from "./maintenance";
+import { createNotification, deliverDueNotifications } from "./notification-delivery";
 
 const logger = createLogger("worker");
 const env = loadEnv();
@@ -104,6 +105,7 @@ async function main(): Promise<void> {
       await enqueueDueProactivityOccurrences(boss);
       await runProactivityHeartbeat();
       await reconcileQueuedWork(boss);
+      await deliverDueNotifications();
       await runMaintenance();
     } catch (error) {
       logger.error("Worker maintenance failed", { message: error instanceof Error ? error.message : "Unknown error" });

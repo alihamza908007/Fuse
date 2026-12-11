@@ -31,7 +31,60 @@ export async function setMemoryDreamSchedule(input: unknown): Promise<MemoryDrea
   return schedule;
 }
 
-/** UTC-day bounded window used by scheduled runs; lookback includes the current day. */
+/** Quiet hours schema: { enabled, start, end } with HH:mm values and overnight support. */
+export const ProactivityQuietHoursSchema = z.object({
+  enabled: z.boolean().default(false),
+  start: z.string().regex(/^\d{2}:\d{2}$/),
+  end: z.string().regex(/^\d{2}:\d{2}$/)
+}).strict();
+
+export type ProactivityQuietHours = z.infer<typeof ProactivityQuietHoursSchema>;
+
+export const DEFAULT_PROACTIVITY_QUIET_HOURS: ProactivityQuietHours = { enabled: false, start: "00:00", end: "00:00" };
+
+export async function getProactivityQuietHours(): Promise<ProactivityQuietHours> {
+  const setting = await db.appSetting.findUnique({ where: { key: "proactivity.quietHours" }, select: { value: true } });
+  if (!setting) return DEFAULT_PROACTIVITY_QUIET_HOURS;
+  const parsed = ProactivityQuietHoursSchema.safeParse(setting.value);
+  return parsed.success ? parsed.data : DEFAULT_PROACTIVITY_QUIET_HOURS;
+}
+
+export async function setProactivityQuietHours(input: unknown): Promise<ProactivityQuietHours> {
+  const quietHours = ProactivityQuietHoursSchema.parse(input);
+  await db.appSetting.upsert({
+    where: { key: "proactivity.quietHours" },
+    update: { value: quietHours as never },
+    create: { key: "proactivity.quietHours", value: quietHours as never }
+  });
+  return quietHours;
+}
+
+function minutesSinceMidnight(hhmm: string): number {
+  const parts = hhmm.split(":");
+  if (parts.length !== 2) return 0;
+  const hours = Number(parts[0]);
+  const minutes = Number(parts[1]);
+  return hours * 60 + minutes;
+}
+
+/**
+ * Returns true when `now` falls inside the configured quiet window.
+ * Overnight windows (end before start) wrap past midnight.
+ */
+export function isQuietHoursActive(now: Date, quietHours: ProactivityQuietHours): boolean {
+  if (!quietHours.enabled) return false;
+  const startMinutes = minutesSinceMidnight(quietHours.start);
+  const endMinutes = minutesSinceMidnight(quietHours.end);
+  const currentMinutes = now.getUTCHours() * 60 + now.getUTCMinutes();
+  if (endMinutes > startMinutes) {
+    return currentMinutes >= startMinutes && currentMinutes < endMinutes;
+  }
+  return currentMinutes >= startMinutes || currentMinutes < endMinutes;
+}
+
+/**
+ * UTC-day bounded window used by scheduled runs; lookback includes the current day.
+ */
 export function resolveDreamWindow(now: Date, lookbackDays: number): { windowStart: Date; windowEnd: Date } {
   const day = 86_400_000;
   const windowStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - (lookbackDays - 1) * day);

@@ -29,12 +29,13 @@ export const SystemEventSchema = z.object({
 });
 
 export const ProactivityNotificationSchema = z.object({
-  id: z.string().min(1).max(100),
+  id: z.string().min(1).max(100).optional(),
   dedupeKey: z.string().min(1),
   severity: z.enum(["INFO", "WARNING", "ERROR"]),
   title: z.string().min(1),
   message: z.string(),
-  read: z.boolean()
+  status: z.string().optional(),
+  read: z.boolean().optional()
 });
 
 export const AutomationRuleSchema = z.object({

@@ -15,6 +15,13 @@ export type {
   ToolExecution,
   WorkerHeartbeat
 } from "@prisma/client";
+export type {
+  ProactivityNotification,
+  ProactivitySchedule,
+  ProactivityReminder,
+  ProactivityScheduleOccurrence,
+  SystemEvent
+} from "@prisma/client";
 export { checkDatabase } from "./health";
 export { createPrismaClient, db } from "./client";
 export {
