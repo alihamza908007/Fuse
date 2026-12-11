@@ -133,6 +133,28 @@ describe("proactivity event engine", () => {
     expect(await db.proactivityNotification.count()).toBe(1);
   });
 
+  it("retries a stale PROCESSING event and processes it exactly once", async () => {
+    const event = await createEvent({ status: "PROCESSING" });
+    await db.systemEvent.update({ where: { id: event.id }, data: { createdAt: new Date("2026-12-10T00:00:00.000Z") } });
+    await createRule({ action: "NOTIFY" });
+    const result = await processSystemEvents({ now: new Date("2026-12-10T01:00:00.000Z") });
+    expect(result).toEqual({ processed: 1, failed: 0 });
+    expect(await db.proactivityNotification.count()).toBe(1);
+    const row = await db.systemEvent.findUniqueOrThrow({ where: { id: event.id } });
+    expect(row.status).toBe("PROCESSED");
+  });
+
+  it("creates nothing when a CREATE_TASK rule has no tool-capable primary model", async () => {
+    await db.modelRole.deleteMany();
+    const event = await createEvent();
+    await createRule({ action: "CREATE_TASK", params: { instruction: "Retry" } });
+    const result = await processSystemEvents();
+    expect(result).toEqual({ processed: 0, failed: 1 });
+    expect(await db.task.count()).toBe(0);
+    const row = await db.systemEvent.findUniqueOrThrow({ where: { id: event.id } });
+    expect(row.status).toBe("FAILED");
+  });
+
   it("does not reprocess events that are already terminal", async () => {
     await createEvent({ status: "PROCESSED" });
     await createEvent({ status: "FAILED" });

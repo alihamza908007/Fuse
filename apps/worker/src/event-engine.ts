@@ -16,6 +16,9 @@ export interface EventEngineResult {
   failed: number;
 }
 
+/** A PROCESSING event older than this is assumed to belong to a crashed worker. */
+const STALE_PROCESSING_MS = 5 * 60 * 1000;
+
 type RuleParams = {
   instruction?: string;
   title?: string;
@@ -71,10 +74,14 @@ export async function processSystemEvents(deps?: EventEngineDeps): Promise<Event
   let processed = 0;
   let failed = 0;
 
+  const staleBefore = new Date(now.getTime() - STALE_PROCESSING_MS);
   for (;;) {
-    const candidate = await db.systemEvent.findFirst({ where: { status: "PENDING" }, orderBy: { createdAt: "asc" } });
+    const candidate = await db.systemEvent.findFirst({
+      where: { OR: [{ status: "PENDING" }, { status: "PROCESSING", createdAt: { lt: staleBefore } }] },
+      orderBy: { createdAt: "asc" }
+    });
     if (!candidate) break;
-    const claimed = await db.systemEvent.updateMany({ where: { id: candidate.id, status: "PENDING" }, data: { status: "PROCESSING" } });
+    const claimed = await db.systemEvent.updateMany({ where: { id: candidate.id, status: candidate.status }, data: { status: "PROCESSING" } });
     if (claimed.count === 0) continue;
 
     const event = await db.systemEvent.findUniqueOrThrow({ where: { id: candidate.id } });
@@ -87,16 +94,20 @@ export async function processSystemEvents(deps?: EventEngineDeps): Promise<Event
         switch (rule.action) {
           case "IGNORE":
             break;
-          case "STORE":
-            await db.proactivityStoredIntent.create({
-              data: {
-                ruleId: rule.id,
-                sourceId: event.sourceId,
-                kind: event.kind,
-                payload: { sourceType: event.sourceType, eventId: event.id }
-              }
-            });
+          case "STORE": {
+            const stored = await db.proactivityStoredIntent.findFirst({ where: { ruleId: rule.id, sourceId: event.sourceId, kind: event.kind } });
+            if (!stored) {
+              await db.proactivityStoredIntent.create({
+                data: {
+                  ruleId: rule.id,
+                  sourceId: event.sourceId,
+                  kind: event.kind,
+                  payload: { sourceType: event.sourceType, eventId: event.id }
+                }
+              });
+            }
             break;
+          }
           case "CREATE_TASK": {
             const input = CreateTaskInputSchema.parse({
               instruction: params.instruction ?? `Follow up on ${event.sourceType} ${event.sourceId} (${event.kind}).`,
@@ -131,6 +142,12 @@ export async function processSystemEvents(deps?: EventEngineDeps): Promise<Event
             );
             break;
           case "REQUEST_APPROVAL": {
+            const pendingApprovals = await db.approval.findMany({ where: { kind: "ARTIFACT_WRITE", status: "PENDING" } });
+            const existingApproval = pendingApprovals.find((row) => (row.payload as { eventId?: string } | null)?.eventId === event.id);
+            if (existingApproval) {
+              result = { approvalId: existingApproval.id };
+              break;
+            }
             const approval = await db.approval.create({
               data: {
                 kind: "ARTIFACT_WRITE",
