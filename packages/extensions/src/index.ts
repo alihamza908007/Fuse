@@ -7,3 +7,7 @@ export { getSkillSettings, setSkillSettings } from "./settings";
 export { runSkillDiscovery, handleExtensionsJob, handleSkillJob } from "./jobs";
 export { seedBuiltinSkills } from "./builtins";
 export { BUILTIN_SKILLS_DIR } from "./builtins";
+export { keywordScore, cosine, scoreSkills, buildSkillContext } from "./matching";
+export { recordSkillUsage } from "./usage";
+export type { SkillUsageRowInput } from "./usage";
+export type { SkillLike, ScoredSkill, SkillBlock } from "./matching";
