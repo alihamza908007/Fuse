@@ -181,6 +181,7 @@ model Message {
 model AgentRun {
   id             String        @id @default(cuid())
   conversationId String
+  requestedSkills String[]   @default([])
   userMessageId  String
   regeneratesFromId String?
   status         AgentRunStatus @default(QUEUED)
@@ -664,4 +665,123 @@ model StandingInstruction {
   path   String @unique
   content String @db.Text
   updatedAt DateTime @updatedAt
+}
+
+enum SkillSource {
+  BUILTIN
+  IMPORTED
+  EXTERNAL
+}
+
+enum SkillMatchReason {
+  AUTO
+  MANUAL
+}
+
+enum SkillUsageOutcome {
+  UNKNOWN
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum McpTransport {
+  STDIO
+  HTTP
+}
+
+enum McpServerStatus {
+  UNKNOWN
+  TEST_SUCCEEDED
+  ERROR
+}
+
+model Skill {
+  id           String   @id @default(cuid())
+  slug         String   @unique
+  name         String
+  description  String   @db.Text
+  version      String?
+  license      String?
+  source       SkillSource
+  originPath   String?  @unique
+  storagePath  String?  @unique
+  instructions String   @db.Text
+  allowedTools String[]
+  metadata     Json?
+  permissions  Json?
+  enabled      Boolean  @default(false)
+  contentHash  String
+  bundleHash   String
+  embedding    Unsupported("vector(1024)")?
+  embeddingModel String?
+  embeddedAt   DateTime?
+  importedAt   DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  usages       SkillUsage[]
+
+  @@index([enabled, source])
+}
+
+model SkillUsage {
+  id         String            @id @default(cuid())
+  skillId    String
+  runId      String
+  taskId     String?
+  matchedBy  SkillMatchReason
+  outcome    SkillUsageOutcome @default(UNKNOWN)
+  durationMs Int?
+  createdAt  DateTime          @default(now())
+  skill      Skill             @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@unique([skillId, runId])
+  @@index([skillId, createdAt])
+}
+
+model McpServer {
+  id           String          @id @default(cuid())
+  slug         String          @unique
+  name         String          @unique
+  transport    McpTransport
+  command      String?
+  args         String[]
+  env          Json?
+  url          String?
+  headers      Json?
+  enabled      Boolean         @default(false)
+  authorizedAt DateTime?
+  allowPrivateNetwork Boolean @default(false)
+  revision     Int             @default(0)
+  configHash   String
+  previewTokenHash String?
+  previewRevision  Int?
+  previewExpiresAt DateTime?
+  toolsComplete Boolean        @default(false)
+  status       McpServerStatus @default(UNKNOWN)
+  lastError    String?
+  lastCheckedAt DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  tools        McpTool[]
+
+  @@index([enabled])
+}
+
+model McpTool {
+  id          String     @id @default(cuid())
+  serverId    String
+  name        String
+  exposedName String     @unique
+  description String     @db.Text
+  inputSchema Json
+  enabled     Boolean    @default(false)
+  exposable   Boolean    @default(true)
+  blockedReason String?
+  definitionHash String
+  permissionVersion Int @default(0)
+  discoveredAt DateTime @default(now())
+  server      McpServer  @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@unique([serverId, name])
 }
