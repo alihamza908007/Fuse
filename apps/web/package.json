@@ -22,6 +22,7 @@
     "@fuse/observability": "workspace:*",
     "@fuse/ollama": "workspace:*",
     "@fuse/queue": "workspace:*",
+    "@fuse/extensions": "workspace:*",
     "@fuse/tasks": "workspace:*",
     "@fuse/artifacts": "workspace:*",
     "next": "16.5.0",

@@ -13,6 +13,7 @@
     "@fuse/tasks": "workspace:*",
     "@fuse/memory": "workspace:*",
     "@fuse/queue": "workspace:*",
+    "@fuse/extensions": "workspace:*",
     "pg-boss": "12.41.0",
     "@prisma/client": "6.19.3",
     "dotenv-cli": "11.0.0"

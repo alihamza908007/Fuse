@@ -1,6 +1,6 @@
 import { PgBoss } from "pg-boss";
 import { createLogger } from "@fuse/observability";
-import { AgentRunJobSchema, MemoryDreamJobSchema, TaskJobSchema } from "@fuse/contracts";
+import { AgentRunJobSchema, MemoryDreamJobSchema, TaskJobSchema, ExtensionsJobSchema } from "@fuse/contracts";
 import { QUEUE_NAMES } from "./names";
 import { QUEUE_OPTIONS } from "./config";
 
@@ -56,6 +56,12 @@ export async function enqueueAgentRun(boss: PgBoss, runId: string): Promise<stri
 export async function enqueueMemoryDream(boss: PgBoss, dreamRunId: string): Promise<string | null> {
   MemoryDreamJobSchema.parse({ dreamRunId });
   return boss.send(QUEUE_NAMES.memoryDream, { dreamRunId }, { singletonKey: dreamRunId });
+}
+
+export async function enqueueExtensionsJob(boss: PgBoss, data: unknown): Promise<string | null> {
+  ExtensionsJobSchema.parse(data);
+  const payload = data as Record<string, unknown>;
+  return boss.send(QUEUE_NAMES.extensions, payload, { singletonKey: JSON.stringify(payload) });
 }
 
 export async function stopBoss(boss: PgBoss): Promise<void> {

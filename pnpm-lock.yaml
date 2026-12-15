@@ -66,6 +66,9 @@ importers:
       '@fuse/database':
         specifier: workspace:*
         version: link:../../packages/database
+      '@fuse/extensions':
+        specifier: workspace:*
+        version: link:../../packages/extensions
       '@fuse/memory':
         specifier: workspace:*
         version: link:../../packages/memory
@@ -136,6 +139,9 @@ importers:
       '@fuse/database':
         specifier: workspace:*
         version: link:../../packages/database
+      '@fuse/extensions':
+        specifier: workspace:*
+        version: link:../../packages/extensions
       '@fuse/memory':
         specifier: workspace:*
         version: link:../../packages/memory

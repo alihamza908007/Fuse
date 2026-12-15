@@ -5,6 +5,8 @@ import { loadEnv } from "@fuse/config";
 import { OllamaClient } from "@fuse/ollama";
 import { QUEUE_NAMES, createBoss, enqueueMemoryDream, enqueueTask, stopBoss, AgentRunJobSchema, MemoryDreamJobSchema, TaskJobSchema, type AgentRunJobData, type MemoryDreamJobData, type ProactivityJobData, type TaskJobData } from "@fuse/queue";
 import { failTaskFromDlq } from "@fuse/tasks";
+import { handleExtensionsJob, seedBuiltinSkills } from "@fuse/extensions";
+import type { ExtensionsJobData } from "@fuse/contracts";
 import { failAgentRunFromDlq, handleAgentRun } from "./run-handler";
 import { handleTask } from "./task-handler";
 import { failMemoryDreamFromDlq, handleMemoryDream } from "./dream-handler";
@@ -43,6 +45,11 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
 async function main(): Promise<void> {
   logger.info(`Worker starting (id=${workerId})`);
   await db.$connect();
+  try {
+    await seedBuiltinSkills();
+  } catch (error) {
+    logger.error("Builtin skill seeding failed", { message: error instanceof Error ? error.message : "unknown" });
+  }
 
   const boss = await createBoss({
     connectionString: env.DATABASE_URL,
@@ -106,6 +113,14 @@ async function main(): Promise<void> {
   await boss.work<ProactivityJobData>(QUEUE_NAMES.proactivityDlq, { batchSize: 1 }, async ([job]) => {
     if (!job) return;
     await failProactivityOccurrenceFromDlq(job);
+  });
+  await boss.work<ExtensionsJobData>(QUEUE_NAMES.extensions, { batchSize: 1 }, async ([job]) => {
+    if (!job) return;
+    await handleExtensionsJob(job);
+  });
+  await boss.work<ExtensionsJobData>(QUEUE_NAMES.extensionsDlq, { batchSize: 1 }, async ([job]) => {
+    if (!job) return;
+    logger.warn("extensions job dead-lettered", { data: job.data });
   });
 
   const step = async (name: string, run: () => Promise<unknown>) => {
