@@ -1,6 +1,8 @@
 import { db, recordAuditEvent } from "@fuse/database";
+import { loadEnv } from "@fuse/config";
 import { getSkillSettings } from "./settings";
 import { discoverSkills } from "./discovery";
+import { importSkill } from "./import";
 
 export async function runSkillDiscovery(): Promise<{ skills: unknown[]; diagnostics: Array<{ path: string; reason: string }> }> {
   const settings = await getSkillSettings();
@@ -26,12 +28,27 @@ export async function handleSkillJob(job: { data?: unknown }): Promise<void> {
   }
 }
 
+async function auditSkillImport(skillId: string, action: string): Promise<void> {
+  await recordAuditEvent({ actor: "worker", action, targetType: "skill", targetId: skillId });
+}
+
 export async function handleExtensionsJob(job: { data?: unknown }): Promise<void> {
-  const data = (job.data ?? job) as { kind?: string };
+  const data = (job.data ?? job) as { kind?: string; skillId?: string; bundleHash?: string };
   if (!data || typeof data !== "object") return;
   if (data.kind === "skills_discover") {
     await runSkillDiscovery();
   } else if (data.kind === "skill_enable" || data.kind === "skill_disable") {
     await handleSkillJob(job);
+  } else if (data.kind === "skill_import" && data.skillId && data.bundleHash) {
+    await auditSkillImport(data.skillId, "skill_import_requested");
+    const memoryRoot = loadEnv().FUSE_MEMORY_DIR;
+    const result = await importSkill({ skillId: data.skillId, bundleHash: data.bundleHash }, memoryRoot);
+    if (result.ok) {
+      await auditSkillImport(result.skillId, "skill_imported");
+    } else if (result.code === "SKILL_CHANGED") {
+      await auditSkillImport(data.skillId, "skill_import_rejected_stale");
+    } else {
+      await auditSkillImport(data.skillId, "skill_import_failed");
+    }
   }
 }
