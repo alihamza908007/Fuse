@@ -11,8 +11,8 @@ export const SkillSchema = z.object({
   slug: z.string().min(1).max(64),
   name: z.string().min(1).max(500),
   description: z.string().max(10_000),
-  version: z.string().max(200).optional(),
-  license: z.string().max(200).optional(),
+  version: z.string().max(200).nullable().optional(),
+  license: z.string().max(200).nullable().optional(),
   source: SkillSourceSchema,
   originPath: z.string().max(1000).nullable().optional(),
   storagePath: z.string().max(1000).nullable().optional(),
@@ -32,7 +32,7 @@ export const SkillUsageSchema = z.object({
   taskId: z.string().max(100).nullable().optional(),
   matchedBy: SkillMatchReasonSchema,
   outcome: SkillUsageOutcomeSchema,
-  durationMs: z.number().int().min(0).optional(),
+  durationMs: z.number().int().min(0).nullable().optional(),
   createdAt: z.date()
 });
 
@@ -55,7 +55,8 @@ export const SkillImportJobSchema = z.object({
 });
 
 export const RedactedSecretSchema = z.object({
-  key: z.string().min(1).max(200)
+  key: z.string().min(1).max(200),
+  value: z.literal("<redacted>").optional()
 });
 
 export const McpToolSchema = z.object({
@@ -85,6 +86,7 @@ export const McpServerSchema = z.object({
   headers: z.array(RedactedSecretSchema).optional(),
   enabled: z.boolean(),
   authorizedAt: z.date().nullable().optional(),
+  allowPrivateNetwork: z.boolean().optional(),
   status: McpServerStatusSchema,
   lastError: z.string().nullable().optional(),
   lastCheckedAt: z.date().nullable().optional(),
@@ -96,11 +98,23 @@ export const McpServerInputSchema = z.object({
   name: z.string().min(1).max(500),
   transport: McpTransportSchema,
   command: z.string().max(1000).nullable().optional(),
-  args: z.array(z.string().min(1).max(500)).optional(),
+  args: z.array(z.string().max(500)).optional(),
   env: z.record(z.string(), z.string()).optional(),
+  clearEnv: z.boolean().optional(),
   url: z.string().max(1000).nullable().optional(),
   headers: z.record(z.string(), z.string()).optional(),
+  clearHeaders: z.boolean().optional(),
   allowPrivateNetwork: z.boolean().optional()
+});
+
+export const McpPreviewSchema = z.object({
+  transport: McpTransportSchema,
+  command: z.string().nullable().optional(),
+  args: z.array(z.string()),
+  env: z.array(RedactedSecretSchema),
+  url: z.string().nullable().optional(),
+  headers: z.array(RedactedSecretSchema),
+  allowPrivateNetwork: z.boolean()
 });
 
 export const McpAuthorizationSchema = z.object({

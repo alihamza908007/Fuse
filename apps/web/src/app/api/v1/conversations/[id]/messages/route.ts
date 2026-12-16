@@ -6,7 +6,10 @@ import { getBoss } from "../../../../../../lib/queue";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-const MessageInput = z.object({ content: z.string().trim().min(1).max(20_000) });
+const MessageInput = z.object({
+  content: z.string().trim().min(1).max(20_000),
+  skills: z.array(z.string().trim().min(1).max(64)).max(10).optional()
+});
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   if (!isSameOriginMutation(request)) return Response.json({ error: "Cross-origin request denied." }, { status: 403 });
@@ -17,7 +20,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!exists) return Response.json({ error: "Conversation not found." }, { status: 404 });
   const result = await db.$transaction(async (tx) => {
     const userMessage = await tx.message.create({ data: { conversationId: id, role: "USER", content: body.data.content } });
-    const run = await tx.agentRun.create({ data: { conversationId: id, userMessageId: userMessage.id } });
+    const run = await tx.agentRun.create({ data: { conversationId: id, userMessageId: userMessage.id, requestedSkills: body.data.skills ?? [] } });
     await tx.conversation.update({ where: { id }, data: { title: exists._count.messages === 0 ? body.data.content.slice(0, 72) : exists.title, updatedAt: new Date() } });
     return { userMessage, run };
   });

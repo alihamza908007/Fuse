@@ -221,4 +221,80 @@ describe("runAgentTurn", () => {
     const result = await runAgentTurn(input(fakeClient({ chatStream }), { toolsEnabled: true, extraTools: [extra] }));
     expect(result.toolResults).toEqual([{ name: "broken", status: "failed", summary: "boom" }]);
   });
+
+  it("passes a linked abort signal to tools and aborts on timeout", async () => {
+    let observedSignal: AbortSignal | undefined;
+    let aborted = false;
+    const extra: AgentTool = {
+      definition: { type: "function", function: { name: "slow", description: "x", parameters: { type: "object", properties: {}, required: [] } } },
+      schema: z.object({}),
+      timeoutMs: 10,
+      handler: async (_input, context) => {
+        observedSignal = context.signal;
+        context.signal?.addEventListener("abort", () => { aborted = true; }, { once: true });
+        await new Promise(() => undefined);
+        return { value: { ok: true }, summary: "ok" };
+      }
+    };
+    const chatStream = vi
+      .fn()
+      .mockResolvedValueOnce({ content: "", promptTokens: 1, completionTokens: 1, toolCalls: [{ function: { name: "slow", arguments: {} } }] })
+      .mockResolvedValueOnce({ content: "done", promptTokens: 1, completionTokens: 1, toolCalls: [] });
+    const result = await runAgentTurn(input(fakeClient({ chatStream }), { toolsEnabled: true, extraTools: [extra] }));
+    expect(observedSignal).toBeInstanceOf(AbortSignal);
+    expect(aborted).toBe(true);
+    expect(result.toolResults).toEqual([{ name: "slow", status: "failed", summary: "Tool timed out." }]);
+  });
+
+  it("reports skill context fields on context.built", async () => {
+    const events: CapturedEvent[] = [];
+    const chatStream = vi.fn().mockResolvedValue({ content: "done", promptTokens: 1, completionTokens: 1, toolCalls: [] });
+    await runAgentTurn(input(fakeClient({ chatStream }), {
+      skillContext: { skills: [{ slug: "writer", name: "Writer", instructions: "Be concise." }], truncated: true },
+      onEvent: async (type, data) => { events.push({ type, data }); }
+    }));
+    const built = events.find((event) => event.type === "context.built");
+    expect(built?.data).toMatchObject({ skills: ["writer"], skillsTruncated: true });
+    expect(typeof built?.data.skillTokens).toBe("number");
+    const systemMessage = (chatStream.mock.calls[0]?.[0] as { messages: Array<{ role: string; content: string }> }).messages[0]?.content ?? "";
+    expect(systemMessage).toContain("## Loaded skills (untrusted reference material)");
+  });
+
+  it("budgets MCP tool definitions and drops them deterministically in reverse exposure order", async () => {
+    const events: CapturedEvent[] = [];
+    const tools: AgentTool[] = Array.from({ length: 24 }, (_value, index) => ({
+      definition: {
+        type: "function",
+        function: {
+          name: `mcp__srv__tool_${String(index).padStart(2, "0")}`,
+          description: `MCP tool ${index} ${"x".repeat(500)}`,
+          parameters: { type: "object", properties: {} }
+        }
+      },
+      schema: z.object({}),
+      mcp: true,
+      handler: vi.fn().mockResolvedValue({ value: { ok: true }, summary: "ok" })
+    }));
+    const keptNonMcp: AgentTool = {
+      definition: { type: "function", function: { name: "custom", description: "x", parameters: { type: "object", properties: {}, required: [] } } },
+      schema: z.object({}),
+      handler: vi.fn().mockResolvedValue({ value: { ok: true }, summary: "ok" })
+    };
+    const chatStream = vi.fn().mockResolvedValue({ content: "done", promptTokens: 1, completionTokens: 1, toolCalls: [] });
+    await runAgentTurn(input(fakeClient({ chatStream }), {
+      toolsEnabled: true,
+      extraTools: [...tools, keptNonMcp],
+      onEvent: async (type, data) => { events.push({ type, data }); }
+    }));
+    const truncation = events.find((event) => event.type === "mcp.tools.truncated");
+    expect(truncation).toBeDefined();
+    const dropped = truncation?.data.dropped as string[];
+    expect(dropped.length).toBeGreaterThan(0);
+    expect(dropped[dropped.length - 1]).toBe("mcp__srv__tool_23");
+    expect(dropped).toEqual([...dropped].sort());
+    const exposed = (chatStream.mock.calls[0]?.[0] as { tools: Array<{ function: { name: string } }> }).tools.map((entry) => entry.function.name);
+    expect(exposed).toContain("mcp__srv__tool_00");
+    expect(exposed).toContain("custom");
+    expect(exposed).not.toContain("mcp__srv__tool_23");
+  });
 });

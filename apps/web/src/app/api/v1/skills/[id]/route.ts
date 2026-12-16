@@ -1,11 +1,21 @@
 import { z } from "zod";
 import { db } from "@fuse/database";
+import { SkillSchema } from "@fuse/contracts";
 import { enqueueExtensionsJob } from "@fuse/queue";
 import { getBoss } from "../../../../../lib/queue";
 import { isSameOriginMutation } from "../../../../../lib/local-origin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const skill = await db.skill.findUnique({ where: { id } });
+  if (!skill) {
+    return Response.json({ error: { code: "SKILL_NOT_FOUND", message: "Skill not found." } }, { status: 404 });
+  }
+  return Response.json({ skill: SkillSchema.parse(skill) });
+}
 
 const PatchInput = z.object({ enabled: z.boolean() });
 

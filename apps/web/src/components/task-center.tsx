@@ -1,5 +1,7 @@
 "use client";
 
+import SiteHeader from "./site-header";
+
 import { useCallback, useEffect, useState } from "react";
 
 type TaskStatus = "PENDING" | "RUNNING" | "PAUSED" | "COMPLETED" | "FAILED" | "CANCELLED";
@@ -174,15 +176,7 @@ export default function TaskCenter() {
 
   return (
     <main className="task-page">
-      <header className="memory-header">
-        <a href="/" className="setup-brand"><span>F</span> FUSE</a>
-        <div>
-          <a href="/">Chat</a>
-          <a href="/memory">Memory</a>
-          <a href="/command-center">Command Center</a>
-          <a href="/setup">Setup</a>
-        </div>
-      </header>
+      <SiteHeader active="/tasks" />
 
       <section className="task-content">
         <div className="memory-heading">

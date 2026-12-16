@@ -12,6 +12,7 @@ import {
 import type { OllamaClient } from "@fuse/ollama";
 import { AgentRunJobSchema, type AgentRunJobData } from "@fuse/queue";
 import { visibleBranch } from "@fuse/tasks";
+import { loadMcpToolsForRun, recordSkillUsage, resolveSkillsForText, type ResolvedSkill } from "@fuse/extensions";
 
 const SUMMARY_MIN_MESSAGES = 20;
 const SUMMARY_MIN_NEW_MESSAGES = 10;
@@ -97,6 +98,24 @@ export async function handleAgentRun(job: Job<AgentRunJobData>, deps: AgentRunHa
   const onEvent = async (type: string, data: Record<string, unknown>): Promise<void> => {
     await recordAgentRunEvent(runId, type, data, generation);
   };
+
+  const requestedSkills = run.requestedSkills ?? [];
+  const resolvedSkills = await resolveSkillsForText(run.userMessage.content, { requestedSkills }).catch(() => null);
+  const skillContext = resolvedSkills && resolvedSkills.context.skills.length > 0 ? resolvedSkills.context : undefined;
+  for (const skill of resolvedSkills?.selected ?? []) {
+    await onEvent("skill.matched", { slug: skill.slug, name: skill.name, matchedBy: skill.matchedBy }).catch(() => undefined);
+  }
+  const recordUsage = async (outcome: "COMPLETED" | "FAILED" | "CANCELLED"): Promise<void> => {
+    const selected: ResolvedSkill[] = resolvedSkills?.selected ?? [];
+    if (selected.length === 0) return;
+    await recordSkillUsage(selected.map((skill) => ({
+      skillId: skill.id,
+      runId,
+      matchedBy: skill.matchedBy,
+      outcome
+    })));
+  };
+
   const visible = visibleBranch(run.conversation.messages, run.regeneratesFromId);
   const history = visible.map((message) => ({
     id: message.id,
@@ -104,6 +123,10 @@ export async function handleAgentRun(job: Job<AgentRunJobData>, deps: AgentRunHa
     content: message.content,
     createdAt: message.createdAt
   }));
+
+  const mcpTools = toolsEnabled
+    ? await loadMcpToolsForRun({ onEvent }).catch(() => [])
+    : [];
 
   let result: AgentTurnResult;
   try {
@@ -116,7 +139,9 @@ export async function handleAgentRun(job: Job<AgentRunJobData>, deps: AgentRunHa
       history,
       client: deps.ollama,
       signal,
-      onEvent
+      onEvent,
+      skillContext,
+      extraTools: mcpTools.length > 0 ? mcpTools : undefined
     });
   } catch (error) {
     clearInterval(heartbeat);
@@ -128,6 +153,7 @@ export async function handleAgentRun(job: Job<AgentRunJobData>, deps: AgentRunHa
         where: { id: runId, claimGeneration: generation },
         data: { status: "CANCELLED", completedAt: new Date() }
       });
+      await recordUsage("CANCELLED");
       return;
     }
     const message = error instanceof Error ? error.message : "The agent run failed.";
@@ -147,6 +173,7 @@ export async function handleAgentRun(job: Job<AgentRunJobData>, deps: AgentRunHa
       where: { id: runId, claimGeneration: generation },
       data: { status: "CANCELLED", completedAt: new Date() }
     });
+    await recordUsage("CANCELLED");
     return;
   }
 
@@ -185,6 +212,8 @@ export async function handleAgentRun(job: Job<AgentRunJobData>, deps: AgentRunHa
     data: { heartbeatAt: new Date() }
   });
   if (stillCurrent.count !== 1) return;
+
+  await recordUsage("COMPLETED");
 
   await Promise.allSettled([
     (deps.proposeMemories ?? proposeConversationMemories)({

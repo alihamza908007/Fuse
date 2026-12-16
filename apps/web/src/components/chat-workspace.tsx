@@ -7,6 +7,7 @@ import MarkdownMessage from "./markdown-message";
 type Conversation = { id: string; title: string; updatedAt: string; _count?: { messages: number } };
 type Message = { id: string; role: "USER" | "ASSISTANT" | "SYSTEM"; content: string; createdAt: string; modelName?: string | null };
 type RunState = { id: string; status: "queued" | "running" | "completed" | "failed" | "cancelled"; error?: string | null; messages: Message[] };
+type ChatSkill = { id: string; slug: string; name: string; description: string; source: string; enabled: boolean };
 
 export default function ChatWorkspace() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -25,6 +26,9 @@ export default function ChatWorkspace() {
   const [taskInstruction, setTaskInstruction] = useState("");
   const [taskNotice, setTaskNotice] = useState("");
   const [taskCreating, setTaskCreating] = useState(false);
+  const [enabledSkills, setEnabledSkills] = useState<ChatSkill[]>([]);
+  const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
+  const [matchedSkills, setMatchedSkills] = useState<Array<{ slug: string; name: string }>>([]);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const refreshConversations = useCallback(async () => {
@@ -45,6 +49,14 @@ export default function ChatWorkspace() {
     void refreshConversations();
     fetch("/api/v1/status", { cache: "no-store" }).then((response) => response.ok ? response.json() : null).then((data) => setOllamaOnline(data?.ollamaReachable ?? false)).catch(() => setOllamaOnline(false));
   }, [refreshConversations]);
+  useEffect(() => {
+    fetch("/api/v1/skills", { cache: "no-store" })
+      .then((response) => response.ok ? response.json() : null)
+      .then((data: { skills?: ChatSkill[] } | null) => {
+        setEnabledSkills((data?.skills ?? []).filter((skill) => skill.enabled));
+      })
+      .catch(() => undefined);
+  }, []);
   useEffect(() => {
     const query = search.trim();
     if (!query) { setSearchResults([]); return; }
@@ -93,6 +105,14 @@ export default function ChatWorkspace() {
       const data = JSON.parse((event as MessageEvent<string>).data) as { goal?: string };
       if (data.goal) setActivity(`Planning: ${data.goal}`);
     });
+    events.addEventListener("skill.matched", (event) => {
+      const data = JSON.parse((event as MessageEvent<string>).data) as { slug?: string; name?: string };
+      const slug = data.slug;
+      const name = data.name;
+      if (slug && name) {
+        setMatchedSkills((current) => current.some((skill) => skill.slug === slug) ? current : [...current, { slug, name }]);
+      }
+    });
     events.addEventListener("error", () => {
       events.close();
       setBusy(false);
@@ -131,8 +151,9 @@ export default function ChatWorkspace() {
     setBusy(true);
     setStreamText("");
     setActivity("");
+    setMatchedSkills([]);
     const response = await fetch(`/api/v1/conversations/${target}/messages`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content })
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content, skills: selectedSkills })
     });
     if (!response.ok) {
       setBusy(false);
@@ -143,6 +164,7 @@ export default function ChatWorkspace() {
     const result = await response.json() as { userMessage: Message; run: { id: string } };
     setMessages((current) => [...current, result.userMessage]);
     setRunId(result.run.id);
+    setSelectedSkills([]);
     await refreshConversations();
   }
 
@@ -157,6 +179,7 @@ export default function ChatWorkspace() {
     setNotice("");
     setStreamText("");
     setActivity("");
+    setMatchedSkills([]);
     const response = await fetch(`/api/v1/conversations/${conversationId}/regenerate`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -201,6 +224,10 @@ export default function ChatWorkspace() {
     }
   }
 
+  function toggleSkill(slug: string) {
+    setSelectedSkills((current) => current.includes(slug) ? current.filter((item) => item !== slug) : [...current, slug]);
+  }
+
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void sendMessage(); }
   }
@@ -222,7 +249,7 @@ export default function ChatWorkspace() {
           ))}
           {(search.trim() ? searchResults : conversations).length === 0 && <p className="empty-sidebar">{search.trim() ? "No matching conversations." : "Your conversations will appear here."}</p>}
         </nav>
-        <div className="side-links"><a className="setup-link" href="/tasks"><span>▤</span> Tasks</a><a className="setup-link" href="/command-center"><span>◉</span> Command Center</a><a className="setup-link" href="/memory"><span>◈</span> Memory</a><a className="setup-link" href="/setup"><span>⚙</span> Setup</a></div>
+        <div className="side-links"><a className="setup-link" href="/tasks"><span>▤</span> Tasks</a><a className="setup-link" href="/skills"><span>✦</span> Skills</a><a className="setup-link" href="/command-center"><span>◉</span> Command Center</a><a className="setup-link" href="/memory"><span>◈</span> Memory</a><a className="setup-link" href="/automation"><span>◌</span> Automation</a><a className="setup-link" href="/setup"><span>⚙</span> Setup</a></div>
       </aside>
 
       <section className="chat-panel">
@@ -234,7 +261,7 @@ export default function ChatWorkspace() {
                 ▤ Start task
               </button>
             )}
-            <div className={`local-badge ${ollamaOnline === false ? "offline" : ""}`}><span /> {ollamaOnline === null ? "Checking local service" : ollamaOnline ? "Ollama connected" : "Ollama offline"}</div>
+            <div className={`local-badge ${ollamaOnline === false ? "offline" : ""}`} role="status" aria-live="polite"><span /> {ollamaOnline === null ? "Checking local service" : ollamaOnline ? "Ollama connected" : "Ollama offline"}</div>
           </div>
         </header>
         {taskOpen && (
@@ -287,12 +314,34 @@ export default function ChatWorkspace() {
                 </article>
               )}
               {busy && <div className="thinking"><span className="thinking-dots"><i /><i /><i /></span> {activity || (streamText ? "Responding" : "FUSE is thinking")}</div>}
+              {matchedSkills.length > 0 && (
+                <div className="matched-skills" aria-live="polite" aria-label="Matched skills">
+                  {matchedSkills.map((skill) => <span key={skill.slug} className="matched-skill">✦ {skill.name}</span>)}
+                </div>
+              )}
               <div ref={bottomRef} />
             </div>
           )}
         </div>
         {notice && <p className="notice" role="alert">{notice}</p>}
         <form className="composer-wrap" onSubmit={sendMessage}>
+          {enabledSkills.length > 0 && (
+            <div className="composer-skills" aria-label="Skills for this message">
+              <span className="composer-skills-label">Skills</span>
+              {enabledSkills.map((skill) => (
+                <button
+                  key={skill.slug}
+                  type="button"
+                  className={`skill-chip ${selectedSkills.includes(skill.slug) ? "selected" : ""}`}
+                  onClick={() => toggleSkill(skill.slug)}
+                  aria-pressed={selectedSkills.includes(skill.slug)}
+                  title={skill.description}
+                >
+                  {skill.name}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="composer"><textarea aria-label="Message FUSE" placeholder="Message FUSE…" value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleKeyDown} rows={1} disabled={busy} /><div className="composer-bottom"><span>Enter to send · Shift + Enter for a new line</span>{busy ? <button type="button" className="stop-button" onClick={() => void stopRun()}>Stop</button> : <button aria-label="Send message" className="send-button" type="submit" disabled={!draft.trim()}>↑</button>}</div></div>
           <p className="privacy-note">Your prompts stay on this device and are sent only to your local Ollama instance.</p>
         </form>

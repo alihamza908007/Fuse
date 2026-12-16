@@ -5,7 +5,7 @@ import { loadEnv } from "@fuse/config";
 import { OllamaClient } from "@fuse/ollama";
 import { QUEUE_NAMES, createBoss, enqueueMemoryDream, enqueueTask, stopBoss, AgentRunJobSchema, MemoryDreamJobSchema, TaskJobSchema, type AgentRunJobData, type MemoryDreamJobData, type ProactivityJobData, type TaskJobData } from "@fuse/queue";
 import { failTaskFromDlq } from "@fuse/tasks";
-import { handleExtensionsJob, seedBuiltinSkills } from "@fuse/extensions";
+import { handleExtensionsJob, reconcileMcpAuditIntents, seedBuiltinSkills, shutdownMcpClients } from "@fuse/extensions";
 import type { ExtensionsJobData } from "@fuse/contracts";
 import { failAgentRunFromDlq, handleAgentRun } from "./run-handler";
 import { handleTask } from "./task-handler";
@@ -49,6 +49,12 @@ async function main(): Promise<void> {
     await seedBuiltinSkills();
   } catch (error) {
     logger.error("Builtin skill seeding failed", { message: error instanceof Error ? error.message : "unknown" });
+  }
+  try {
+    const reconciled = await reconcileMcpAuditIntents();
+    if (reconciled > 0) logger.warn("Reconciled crash-orphaned MCP audit intents", { count: reconciled });
+  } catch (error) {
+    logger.error("MCP audit reconciliation failed", { message: error instanceof Error ? error.message : "unknown" });
   }
 
   const boss = await createBoss({
@@ -155,6 +161,7 @@ async function main(): Promise<void> {
   clearInterval(heartbeatTimer);
   clearInterval(maintenanceTimer);
   await stopBoss(boss);
+  await shutdownMcpClients();
   await db.$disconnect();
   logger.info("Worker stopped");
 }

@@ -1,9 +1,10 @@
 import type { Job } from "pg-boss";
 import { db, type Task } from "@fuse/database";
-import { StaleClaimError, type AgentHistoryMessage, type AgentTurnInput, type AgentTurnResult } from "@fuse/agent";
+import { runAgentTurn, StaleClaimError, type AgentHistoryMessage, type AgentTurnInput, type AgentTurnResult } from "@fuse/agent";
 import type { OllamaClient } from "@fuse/ollama";
 import { TaskJobSchema, type TaskJobData } from "@fuse/queue";
 import { claimTask, executeTask, heartbeatTask, visibleBranch, withClaim } from "@fuse/tasks";
+import { loadMcpToolsForRun, recordSkillUsage, resolveSkillsForText } from "@fuse/extensions";
 import { emitTaskStatusEvent } from "./system-events";
 
 export interface TaskHandlerDeps {
@@ -60,6 +61,44 @@ export async function handleTask(job: Job<TaskJobData>, deps: TaskHandlerDeps): 
       .catch(() => undefined);
   }, 1_000);
 
+  const baseRunTurn = deps.runTurn ?? runAgentTurn;
+  const runTurn = async (input: AgentTurnInput): Promise<AgentTurnResult> => {
+    const resolved = await resolveSkillsForText(input.userMessage, {}).catch(() => null);
+    const skillContext = resolved && resolved.context.skills.length > 0 ? resolved.context : undefined;
+    for (const skill of resolved?.selected ?? []) {
+      await input.onEvent("skill.matched", { slug: skill.slug, name: skill.name, matchedBy: skill.matchedBy }).catch(() => undefined);
+    }
+    const taskId = typeof input.metadata?.taskId === "string" ? input.metadata.taskId : undefined;
+    const mcpTools = input.toolsEnabled
+      ? await loadMcpToolsForRun({ onEvent: input.onEvent }).catch(() => [])
+      : [];
+    const extraTools = [...(input.extraTools ?? []), ...mcpTools];
+    try {
+      const result = await baseRunTurn({ ...input, skillContext, extraTools: extraTools.length > 0 ? extraTools : undefined });
+      if (resolved?.selected.length) {
+        await recordSkillUsage(resolved.selected.map((skill) => ({
+          skillId: skill.id,
+          runId: input.runId,
+          taskId,
+          matchedBy: skill.matchedBy,
+          outcome: "COMPLETED"
+        })));
+      }
+      return result;
+    } catch (error) {
+      if (resolved?.selected.length) {
+        await recordSkillUsage(resolved.selected.map((skill) => ({
+          skillId: skill.id,
+          runId: input.runId,
+          taskId,
+          matchedBy: skill.matchedBy,
+          outcome: "FAILED"
+        })));
+      }
+      throw error;
+    }
+  };
+
   try {
     await executeTask({
       taskId,
@@ -72,7 +111,7 @@ export async function handleTask(job: Job<TaskJobData>, deps: TaskHandlerDeps): 
       linkedHistory,
       jobSignal: job.signal,
       cancelSignal: cancelController.signal,
-      runTurn: deps.runTurn
+      runTurn
     });
     await emitCurrentTaskStatus(taskId);
   } catch (error) {

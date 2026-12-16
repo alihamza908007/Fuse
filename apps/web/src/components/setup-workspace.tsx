@@ -1,5 +1,7 @@
 "use client";
 
+import SiteHeader from "./site-header";
+
 import { useCallback, useEffect, useState } from "react";
 
 type RoleName = "primary" | "fast" | "memory" | "embedding" | "vision";
@@ -77,7 +79,7 @@ export default function SetupWorkspace() {
 
   return (
     <main className="setup-page">
-      <header className="setup-top"><a href="/" className="setup-brand"><span>F</span> FUSE</a><div style={{ display: "flex", gap: 18 }}><a href="/tasks">Tasks</a><a href="/">Back to workspace <span aria-hidden="true">↗</span></a></div></header>
+      <SiteHeader active="/setup" />
       <section className="setup-content">
         <p className="setup-eyebrow">LOCAL SYSTEM CONFIGURATION</p>
         <h1>Make FUSE yours.</h1>
