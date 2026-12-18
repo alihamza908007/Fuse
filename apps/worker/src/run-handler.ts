@@ -138,7 +138,8 @@ export async function handleAgentRun(job: Job<AgentRunJobData>, deps: AgentRunHa
   };
 
   const visible = visibleBranch(run.conversation.messages, run.regeneratesFromId);
-  const history = visible.map((message) => ({
+  const userMessageIndex = visible.findIndex((message) => message.id === run.userMessageId);
+  const history = (userMessageIndex >= 0 ? visible.slice(0, userMessageIndex + 1) : visible).map((message) => ({
     id: message.id,
     role: message.role,
     content: message.content,

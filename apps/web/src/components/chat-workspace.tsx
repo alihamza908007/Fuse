@@ -187,7 +187,17 @@ export default function ChatWorkspace() {
 
   async function stopRun() {
     if (!runId) return;
-    await fetch(`/api/v1/runs/${runId}`, { method: "DELETE" });
+    setActivity("Stopping…");
+    try {
+      const response = await fetch(`/api/v1/runs/${runId}`, { method: "DELETE" });
+      if (!response.ok) {
+        setActivity("");
+        setNotice("Could not stop this run. Check that the local service is running.");
+      }
+    } catch {
+      setActivity("");
+      setNotice("Could not stop this run. Check that the local service is running.");
+    }
   }
 
   async function regenerate(messageId: string) {

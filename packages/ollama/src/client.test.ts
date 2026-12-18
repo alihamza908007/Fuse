@@ -78,4 +78,51 @@ describe("OllamaClient", () => {
     const request = JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body));
     expect(request.stream).toBe(true);
   });
+
+  it("rejects without contacting Ollama when the caller signal is already aborted", async () => {
+    const fetchImpl = vi.fn();
+    const client = new OllamaClient({ baseUrl: "http://127.0.0.1:11434", fetchImpl });
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(client.chatStream({
+      model: "local-model",
+      messages: [{ role: "user", content: "hi" }],
+      signal: controller.signal
+    })).rejects.toThrow("Ollama request cancelled.");
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("aborts an active stream when the caller cancels after headers arrive", async () => {
+    const controller = new AbortController();
+    const fetchImpl = vi.fn(async (_input: string, init?: { signal?: AbortSignal }) => {
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        start(streamController) {
+          streamController.enqueue(encoder.encode(`${JSON.stringify({ message: { role: "assistant", content: "partial" } })}\n`));
+          init?.signal?.addEventListener("abort", () => {
+            streamController.error(new DOMException("Aborted", "AbortError"));
+          }, { once: true });
+          setTimeout(() => {
+            try { streamController.close(); } catch { /* already closed */ }
+          }, 25);
+        }
+      });
+      return new Response(stream, { status: 200 });
+    });
+    const client = new OllamaClient({ baseUrl: "http://127.0.0.1:11434", fetchImpl });
+    const deltas: string[] = [];
+    const pending = client.chatStream({
+      model: "local-model",
+      messages: [{ role: "user", content: "hi" }],
+      signal: controller.signal,
+      onDelta: (delta) => {
+        deltas.push(delta);
+        controller.abort();
+      }
+    });
+
+    await expect(pending).rejects.toThrow("Ollama request cancelled.");
+    expect(deltas).toEqual(["partial"]);
+  });
 });

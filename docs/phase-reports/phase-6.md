@@ -30,13 +30,20 @@
 - Skills: frontmatter parser handles CRLF, block lists and metadata; settings support `~`, `FUSE_SUPERPOWERS_SKILLS_DIR` and unresolved-path reporting; discovery rescans imported skills by `storagePath` with deterministic slugs/IDs and built-in seeding; matching enforces budgets/truncation; runtime escapes/truncates the skill block and emits `skill.loaded`; import requires `source === EXTERNAL` and stages inside an imported-only directory; slug derivation handles empty/colliding input; per-run requested skills are validated and ignored ones emit `skill.selection_ignored`; usage records default to `UNKNOWN` outcome, include `durationMs`, and are recorded on DLQ failures only when skills were selected.
 - MCP: per-server in-flight slots and id+configHash connection caching with cache eviction on error/close and reconnect; partial PATCH preserves transport when unchanged; argument/schema validation uses own-property checks (no prototype-key bypass) and validates enums/types at every nesting level; exposed names sanitize the server slug and stay within 64 characters; MCP server list and test routes return sanitized JSON 503s for database/queue failures; MCP server/tool discovery only deletes tools on complete listings and preserves unchanged grants.
 
+## Post-audit chat cancellation and reply fixes
+
+- Cancellation: `OllamaClient.fetchWithRetry` now keeps the caller abort listener and timeout active through response-body consumption, rejects pre-aborted calls before contacting Ollama, and cleans up only after the body finishes. `runAgentTurn` checks the run signal before starting, between model steps and around every tool call.
+- Stop semantics: `DELETE /api/v1/runs/[id]` immediately marks a `QUEUED` run `CANCELLED` (so the UI stops waiting even without a worker), flags `RUNNING` runs for the worker's cancellation poll, and the worker marks the run `CANCELLED` without saving an assistant message when aborted. The chat Stop button shows a stopping state and surfaces network failures.
+- Missing replies: worker run history now ends at the run's own user message, and the agent runtime sends the current user message as the final turn even if supplied history ends earlier. This prevents out-of-order queued runs from feeding transcripts that end in an assistant message and producing empty model replies.
+- Verification: live HTTP chat completed in ~1.7 s with the expected reply; cancelling a running 1500-word request reached `CANCELLED` in ~0.8 s with no assistant message saved.
+
 ## Verification results
 
 | Check | Result |
 | --- | --- |
 | `pnpm typecheck` | Passed across all workspace projects |
-| `pnpm test` | Passed: 59 files, 291 tests |
-| `pnpm test:integration` | Passed against isolated `fuse_test`: 22 files, 179 tests |
+| `pnpm test` | Passed: 60 files, 301 tests |
+| `pnpm test:integration` | Passed against isolated `fuse_test`: 22 files, 182 tests |
 | `pnpm build` (web) | Passed; `/mcp`, `/skills`, `/automation`, `/setup` and all existing routes built |
 | Live API check | `next start` on `127.0.0.1:3210`: `/api/v1/status`, `/api/v1/conversations`, `/api/v1/skills` and `/api/v1/mcp/servers` return 200 |
 | UI smoke check | `next start` on `127.0.0.1:3210`: `/setup`, `/automation`, `/skills` and `/mcp` return 200 and render the shared navigation |

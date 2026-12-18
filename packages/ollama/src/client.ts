@@ -144,27 +144,34 @@ export class OllamaClient {
   }
 
   async chat(model: string, messages: ChatMessage[], signal?: AbortSignal, options: { format?: "json" } = {}): Promise<ChatResult> {
-    const response = await this.fetchWithRetry("/api/chat", {
+    const { response, cleanup } = await this.fetchWithRetry("/api/chat", {
       method: "POST",
       body: JSON.stringify({ model, messages, stream: false, ...(options.format ? { format: options.format } : {}) }),
       signal
     });
-    const text = await response.text();
-    let payload: unknown;
     try {
-      payload = JSON.parse(text);
-    } catch {
-      throw new Error("Ollama returned an invalid chat response.");
+      const text = await response.text();
+      let payload: unknown;
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        throw new Error("Ollama returned an invalid chat response.");
+      }
+      if (!payload || typeof payload !== "object") throw new Error("Ollama returned an invalid chat response.");
+      const result = payload as { message?: { content?: unknown; tool_calls?: unknown }; prompt_eval_count?: unknown; eval_count?: unknown };
+      if (typeof result.message?.content !== "string") throw new Error("Ollama returned an invalid chat response.");
+      return {
+        content: result.message.content,
+        promptTokens: typeof result.prompt_eval_count === "number" ? result.prompt_eval_count : null,
+        completionTokens: typeof result.eval_count === "number" ? result.eval_count : null,
+        toolCalls: parseToolCalls(result.message.tool_calls)
+      };
+    } catch (error) {
+      if (signal?.aborted) throw new Error("Ollama request cancelled.");
+      throw error;
+    } finally {
+      cleanup();
     }
-    if (!payload || typeof payload !== "object") throw new Error("Ollama returned an invalid chat response.");
-    const result = payload as { message?: { content?: unknown; tool_calls?: unknown }; prompt_eval_count?: unknown; eval_count?: unknown };
-    if (typeof result.message?.content !== "string") throw new Error("Ollama returned an invalid chat response.");
-    return {
-      content: result.message.content,
-      promptTokens: typeof result.prompt_eval_count === "number" ? result.prompt_eval_count : null,
-      completionTokens: typeof result.eval_count === "number" ? result.eval_count : null,
-      toolCalls: parseToolCalls(result.message.tool_calls)
-    };
   }
 
   async chatStream(input: {
@@ -174,84 +181,102 @@ export class OllamaClient {
     signal?: AbortSignal;
     onDelta?: (content: string) => void;
   }): Promise<ChatResult> {
-    const response = await this.fetchWithRetry("/api/chat", {
+    const { response, cleanup } = await this.fetchWithRetry("/api/chat", {
       method: "POST",
       body: JSON.stringify({ model: input.model, messages: input.messages, stream: true, ...(input.tools?.length ? { tools: input.tools } : {}) }),
       signal: input.signal
     });
-    if (!response.body) throw new Error("Ollama returned an empty streaming response.");
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let pending = "";
-    let content = "";
-    let promptTokens: number | null = null;
-    let completionTokens: number | null = null;
-    let toolCalls: ChatToolCall[] = [];
-
-    const consume = (line: string) => {
-      const trimmed = line.trim();
-      if (!trimmed) return;
-      let item: unknown;
-      try { item = JSON.parse(trimmed); }
-      catch { throw new Error("Ollama returned an invalid streaming chat response."); }
-      if (!item || typeof item !== "object") throw new Error("Ollama returned an invalid streaming chat response.");
-      const event = item as { message?: { content?: unknown; tool_calls?: unknown }; prompt_eval_count?: unknown; eval_count?: unknown };
-      if (typeof event.message?.content === "string" && event.message.content) {
-        content += event.message.content;
-        input.onDelta?.(event.message.content);
-      }
-      const calls = parseToolCalls(event.message?.tool_calls);
-      if (calls.length) toolCalls = mergeToolCalls(toolCalls, calls);
-      if (typeof event.prompt_eval_count === "number") promptTokens = event.prompt_eval_count;
-      if (typeof event.eval_count === "number") completionTokens = event.eval_count;
-    };
-
     try {
-      while (true) {
-        const { value, done } = await reader.read();
-        pending += decoder.decode(value, { stream: !done });
-        const lines = pending.split("\n");
-        pending = lines.pop() ?? "";
-        for (const line of lines) consume(line);
-        if (done) break;
+      if (!response.body) throw new Error("Ollama returned an empty streaming response.");
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let pending = "";
+      let content = "";
+      let promptTokens: number | null = null;
+      let completionTokens: number | null = null;
+      let toolCalls: ChatToolCall[] = [];
+
+      const consume = (line: string) => {
+        const trimmed = line.trim();
+        if (!trimmed) return;
+        let item: unknown;
+        try { item = JSON.parse(trimmed); }
+        catch { throw new Error("Ollama returned an invalid streaming chat response."); }
+        if (!item || typeof item !== "object") throw new Error("Ollama returned an invalid streaming chat response.");
+        const event = item as { message?: { content?: unknown; tool_calls?: unknown }; prompt_eval_count?: unknown; eval_count?: unknown };
+        if (typeof event.message?.content === "string" && event.message.content) {
+          content += event.message.content;
+          input.onDelta?.(event.message.content);
+        }
+        const calls = parseToolCalls(event.message?.tool_calls);
+        if (calls.length) toolCalls = mergeToolCalls(toolCalls, calls);
+        if (typeof event.prompt_eval_count === "number") promptTokens = event.prompt_eval_count;
+        if (typeof event.eval_count === "number") completionTokens = event.eval_count;
+      };
+
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          pending += decoder.decode(value, { stream: !done });
+          const lines = pending.split("\n");
+          pending = lines.pop() ?? "";
+          for (const line of lines) consume(line);
+          if (done) break;
+        }
+        if (pending.trim()) consume(pending);
+      } catch (error) {
+        await reader.cancel().catch(() => undefined);
+        if (input.signal?.aborted) throw new Error("Ollama request cancelled.");
+        throw error instanceof Error ? error : new Error("Ollama streaming request failed.");
+      } finally {
+        reader.releaseLock();
       }
-      if (pending.trim()) consume(pending);
-    } catch (error) {
-      await reader.cancel().catch(() => undefined);
-      if (input.signal?.aborted) throw new Error("Ollama request cancelled.");
-      throw error instanceof Error ? error : new Error("Ollama streaming request failed.");
+      return { content, promptTokens, completionTokens, toolCalls };
     } finally {
-      reader.releaseLock();
+      cleanup();
     }
-    return { content, promptTokens, completionTokens, toolCalls };
   }
 
   async embed(model: string, input: string | string[], signal?: AbortSignal): Promise<EmbeddingResult> {
-    const response = await this.fetchWithRetry("/api/embed", {
+    const { response, cleanup } = await this.fetchWithRetry("/api/embed", {
       method: "POST",
       body: JSON.stringify({ model, input }),
       signal
     });
-    let payload: unknown;
-    try { payload = JSON.parse(await response.text()); }
-    catch { throw new Error("Ollama returned an invalid embedding response."); }
-    if (!payload || typeof payload !== "object") throw new Error("Ollama returned an invalid embedding response.");
-    const result = payload as { embeddings?: unknown; prompt_eval_count?: unknown };
-    if (!Array.isArray(result.embeddings) || !result.embeddings.every((row) => Array.isArray(row) && row.every((value) => typeof value === "number" && Number.isFinite(value)))) {
-      throw new Error("Ollama returned an invalid embedding response.");
+    try {
+      let payload: unknown;
+      try { payload = JSON.parse(await response.text()); }
+      catch { throw new Error("Ollama returned an invalid embedding response."); }
+      if (!payload || typeof payload !== "object") throw new Error("Ollama returned an invalid embedding response.");
+      const result = payload as { embeddings?: unknown; prompt_eval_count?: unknown };
+      if (!Array.isArray(result.embeddings) || !result.embeddings.every((row) => Array.isArray(row) && row.every((value) => typeof value === "number" && Number.isFinite(value)))) {
+        throw new Error("Ollama returned an invalid embedding response.");
+      }
+      return {
+        embeddings: result.embeddings as number[][],
+        promptTokens: typeof result.prompt_eval_count === "number" ? result.prompt_eval_count : null
+      };
+    } catch (error) {
+      if (signal?.aborted) throw new Error("Ollama request cancelled.");
+      throw error;
+    } finally {
+      cleanup();
     }
-    return {
-      embeddings: result.embeddings as number[][],
-      promptTokens: typeof result.prompt_eval_count === "number" ? result.prompt_eval_count : null
-    };
   }
 
-  private async fetchWithRetry(path: string, init?: FetchInit): Promise<Response> {
+  private async fetchWithRetry(path: string, init?: FetchInit): Promise<{ response: Response; cleanup: () => void }> {
     let lastError: Error = new Error("Ollama request failed.");
     for (let attempt = 0; attempt < RETRY_LIMIT; attempt += 1) {
+      if (init?.signal?.aborted) {
+        throw new Error("Ollama request cancelled.");
+      }
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), this.timeoutMs);
       const abortFromCaller = () => controller.abort();
+      const cleanup = () => {
+        clearTimeout(timer);
+        init?.signal?.removeEventListener("abort", abortFromCaller);
+      };
       init?.signal?.addEventListener("abort", abortFromCaller, { once: true });
       try {
         const response = await this.fetchImpl(this.buildUrl(path), {
@@ -259,13 +284,19 @@ export class OllamaClient {
           signal: controller.signal
         });
         if (response.ok) {
-          return response;
+          if (init?.signal?.aborted) {
+            cleanup();
+            throw new Error("Ollama request cancelled.");
+          }
+          return { response, cleanup };
         }
+        cleanup();
         if (response.status >= 400 && response.status < 500) {
           throw new Error(`Ollama returned status ${response.status}.`);
         }
         lastError = new Error(`Ollama returned status ${response.status}.`);
       } catch (error) {
+        cleanup();
         if (init?.signal?.aborted) {
           throw new Error("Ollama request cancelled.");
         }
@@ -282,21 +313,22 @@ export class OllamaClient {
         if (attempt === RETRY_LIMIT - 1) {
           break;
         }
-      } finally {
-        clearTimeout(timer);
-        init?.signal?.removeEventListener("abort", abortFromCaller);
       }
     }
     throw lastError;
   }
 
   private async fetchJson<T>(path: string, init?: FetchInit): Promise<T> {
-    const response = await this.fetchWithRetry(path, init);
-    const text = await response.text();
+    const { response, cleanup } = await this.fetchWithRetry(path, init);
     try {
-      return JSON.parse(text) as T;
-    } catch {
-      throw new Error("Ollama returned an invalid response.");
+      const text = await response.text();
+      try {
+        return JSON.parse(text) as T;
+      } catch {
+        throw new Error("Ollama returned an invalid response.");
+      }
+    } finally {
+      cleanup();
     }
   }
 

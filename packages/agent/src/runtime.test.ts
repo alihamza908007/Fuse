@@ -307,4 +307,82 @@ describe("runAgentTurn", () => {
     expect(exposed).toContain("custom");
     expect(exposed).not.toContain("mcp__srv__tool_23");
   });
+
+  it("rejects immediately when the run is already cancelled", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const chatStream = vi.fn();
+    await expect(runAgentTurn(input(fakeClient({ chatStream }), { signal: controller.signal }))).rejects.toThrow("Agent run cancelled.");
+    expect(chatStream).not.toHaveBeenCalled();
+  });
+
+  it("stops before executing tool calls when cancelled during the model response", async () => {
+    const controller = new AbortController();
+    const listModels = vi.fn().mockResolvedValue([]);
+    const chatStream = vi.fn(async () => {
+      controller.abort();
+      return { content: "", promptTokens: 1, completionTokens: 1, toolCalls: [{ function: { name: "list_models", arguments: {} } }] };
+    });
+    await expect(runAgentTurn(input(fakeClient({ chatStream, listModels }), {
+      toolsEnabled: true,
+      signal: controller.signal
+    }))).rejects.toThrow("Agent run cancelled.");
+    expect(listModels).not.toHaveBeenCalled();
+  });
+
+  it("stops before the next step when cancelled during a tool call", async () => {
+    const controller = new AbortController();
+    const extra: AgentTool = {
+      definition: { type: "function", function: { name: "cancel_me", description: "x", parameters: { type: "object", properties: {}, required: [] } } },
+      schema: z.object({}),
+      handler: vi.fn(async () => {
+        controller.abort();
+        return { value: { ok: true }, summary: "ok" };
+      })
+    };
+    const chatStream = vi.fn().mockResolvedValueOnce({
+      content: "",
+      promptTokens: 1,
+      completionTokens: 1,
+      toolCalls: [{ function: { name: "cancel_me", arguments: {} } }]
+    });
+    await expect(runAgentTurn(input(fakeClient({ chatStream }), {
+      toolsEnabled: true,
+      extraTools: [extra],
+      signal: controller.signal
+    }))).rejects.toThrow("Agent run cancelled.");
+    expect(chatStream).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends the current user message last when history does not already end with it", async () => {
+    let sentMessages: Array<{ role: string; content: string }> = [];
+    const chatStream = vi.fn(async (options: { messages: Array<{ role: string; content: string }> }) => {
+      sentMessages = options.messages.map((message) => ({ ...message }));
+      return { content: "done", promptTokens: 1, completionTokens: 1, toolCalls: [] };
+    });
+    await runAgentTurn(input(fakeClient({ chatStream }), {
+      userMessage: "Please explain these notes.",
+      history: [
+        { id: "u1", role: "USER", content: "Earlier question", createdAt: new Date(1) },
+        { id: "a1", role: "ASSISTANT", content: "Earlier answer", createdAt: new Date(2) }
+      ]
+    }));
+    expect(sentMessages.at(-1)).toEqual({ role: "user", content: "Please explain these notes." });
+  });
+
+  it("does not duplicate the current user message when history ends with it", async () => {
+    let sentMessages: Array<{ role: string; content: string }> = [];
+    const chatStream = vi.fn(async (options: { messages: Array<{ role: string; content: string }> }) => {
+      sentMessages = options.messages.map((message) => ({ ...message }));
+      return { content: "done", promptTokens: 1, completionTokens: 1, toolCalls: [] };
+    });
+    await runAgentTurn(input(fakeClient({ chatStream }), {
+      userMessage: "hi",
+      history: [
+        { id: "a1", role: "ASSISTANT", content: "Earlier answer", createdAt: new Date(1) },
+        { id: "u1", role: "USER", content: "hi", createdAt: new Date(2) }
+      ]
+    }));
+    expect(sentMessages.filter((message) => message.role === "user")).toEqual([{ role: "user", content: "hi" }]);
+  });
 });

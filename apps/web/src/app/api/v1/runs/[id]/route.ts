@@ -26,6 +26,14 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
   if (!isSameOriginMutation(request)) return Response.json({ error: "Cross-origin request denied." }, { status: 403 });
   const { id } = await params;
-  const changed = await db.agentRun.updateMany({ where: { id, status: { in: ["QUEUED", "RUNNING"] } }, data: { cancelRequested: true } });
-  return Response.json({ ok: changed.count > 0 });
+  const queued = await db.agentRun.updateMany({
+    where: { id, status: "QUEUED" },
+    data: { status: "CANCELLED", cancelRequested: true, completedAt: new Date() }
+  });
+  if (queued.count > 0) return Response.json({ ok: true });
+  const running = await db.agentRun.updateMany({
+    where: { id, status: "RUNNING" },
+    data: { cancelRequested: true }
+  });
+  return Response.json({ ok: running.count > 0 });
 }
