@@ -38,10 +38,17 @@ describe("scoreSkills", () => {
 describe("buildSkillContext", () => {
   it("caps per-skill instructions and the aggregate budget", () => {
     const long = { ...skills[0]!, instructions: "x".repeat(20000) };
-    const block = buildSkillContext([long, skills[1]!], { maxInstructionsChars: 100, tokenBudget: 5 });
+    const block = buildSkillContext([long, skills[1]!], { maxInstructionsChars: 100, tokenBudget: 30 });
     expect(block.skills).toHaveLength(1);
     expect(block.truncated).toBe(true);
-    expect(block.skills[0]!?.instructions.length).toBe(100);
+    expect(block.skills[0]?.instructions.length).toBe(100);
+  });
+  it("keeps the first skill within a tight aggregate token budget", () => {
+    const long = { ...skills[0]!, instructions: "x".repeat(20000) };
+    const block = buildSkillContext([long, skills[1]!], { maxInstructionsChars: 100, tokenBudget: 5 });
+    expect(block.skills).toHaveLength(1);
+    expect(block.skills[0]!.instructions.length).toBeLessThanOrEqual(20);
+    expect(block.truncated).toBe(true);
   });
 });
 

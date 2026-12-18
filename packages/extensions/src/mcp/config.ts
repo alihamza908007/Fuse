@@ -182,11 +182,13 @@ export function validateMcpInput(input: {
   const transport = (input.transport ?? existing?.transport ?? "") as McpTransportKind;
   if (transport !== "STDIO" && transport !== "HTTP") return { ok: false, reason: "Transport must be STDIO or HTTP." };
   const allowPrivateNetwork = input.allowPrivateNetwork ?? existing?.allowPrivateNetwork ?? false;
+  // A partial update (e.g. only env or headers) preserves the stored
+  // transport fields unless the transport itself is being changed.
+  const transportChanged = Boolean(existing && input.transport !== undefined && input.transport !== existing.transport);
   if (transport === "STDIO") {
-    const command = (input.command ?? (input.transport ? "" : existing?.command ?? "")).trim();
+    const command = (input.command ?? (transportChanged ? "" : (existing?.command ?? ""))).trim();
     if (!command || command.length > 1000) return { ok: false, reason: "STDIO servers require a command." };
-    const transportChanged = Boolean(existing && input.transport && input.transport !== existing.transport);
-    const args = input.args ?? (transportChanged ? [] : existing?.args ?? []);
+    const args = input.args ?? (transportChanged ? [] : (existing?.args ?? []));
     if (!Array.isArray(args) || args.length > 100 || args.some((arg) => typeof arg !== "string" || arg.length > 500)) {
       return { ok: false, reason: "Arguments must be a list of at most 100 strings." };
     }
@@ -209,14 +211,13 @@ export function validateMcpInput(input: {
       }
     };
   }
-  const rawUrl = (input.url ?? (input.transport ? "" : existing?.url ?? "")).trim();
+  const rawUrl = (input.url ?? (transportChanged ? "" : (existing?.url ?? ""))).trim();
   const validated = validateHttpUrl(rawUrl);
   if (!validated.ok) return { ok: false, reason: validated.reason };
   const args = input.args ?? [];
   if (!Array.isArray(args) || args.some((arg) => typeof arg !== "string" || arg.length > 500)) {
     return { ok: false, reason: "Arguments must be a list of strings." };
   }
-  const transportChanged = Boolean(existing && input.transport && input.transport !== existing.transport);
   const headers = mergeSecretInput(
     normalizeSecretMap(existing?.headers),
     input.headers,

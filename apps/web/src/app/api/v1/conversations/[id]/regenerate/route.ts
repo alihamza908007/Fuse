@@ -2,11 +2,12 @@ import { z } from "zod";
 import { db } from "@fuse/database";
 import { enqueueAgentRun } from "@fuse/queue";
 import { isSameOriginMutation } from "../../../../../../lib/local-origin";
+import { selectEnabledSkillSlugs } from "../../../../../../lib/requested-skills";
 import { getBoss } from "../../../../../../lib/queue";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-const RegenerateInput = z.object({ messageId: z.string().min(1).max(100) });
+const RegenerateInput = z.object({ messageId: z.string().min(1).max(100), skills: z.array(z.string().trim().min(1).max(64)).max(10).optional() });
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   if (!isSameOriginMutation(request)) return Response.json({ error: "Cross-origin request denied." }, { status: 403 });
@@ -26,14 +27,22 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const userMessage = [...messages.slice(0, targetIndex)].reverse().find((message) => message.role === "USER");
   if (!userMessage) return Response.json({ error: "No user message precedes this response." }, { status: 422 });
 
+  const requested = await selectEnabledSkillSlugs(body.data.skills ?? []);
   const run = await db.$transaction(async (tx) => {
     const created = await tx.agentRun.create({
       data: {
         conversationId: id,
         userMessageId: userMessage.id,
+        requestedSkills: requested.selected,
         regeneratesFromId: body.data.messageId
       }
     });
+    if (requested.ignored.length > 0) {
+      await tx.agentRun.update({ where: { id: created.id }, data: { eventSequence: 1 } });
+      await tx.agentRunEvent.create({
+        data: { runId: created.id, sequence: 1, type: "skill.selection_ignored", data: { slugs: requested.ignored } }
+      });
+    }
     await tx.conversation.update({ where: { id }, data: { updatedAt: new Date() } });
     return created;
   });

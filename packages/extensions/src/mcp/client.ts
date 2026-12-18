@@ -1,6 +1,6 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { configFromRow, redactSecretsInText, type McpConfigShape, type McpServerRowLike } from "./config";
+import { configFromRow, redactSecretsInText, type McpServerRowLike } from "./config";
 import { McpStdioTransport, createValidatedHttpFetch, type HttpTransportBundle } from "./transport";
 
 export const MCP_INIT_TIMEOUT_MS = 20_000;
@@ -42,11 +42,12 @@ interface CacheEntry {
   connection: McpConnection;
   serverId: string;
   configHash: string;
-  inFlight: number;
 }
 
 const cache = new Map<string, CacheEntry>();
 let totalInFlight = 0;
+/** In-flight call count per server id; the per-server cap is enforced here. */
+const inFlightByServer = new Map<string, number>();
 let liveStdio = 0;
 
 function connectionKey(server: Pick<McpServerRowLike, "id" | "configHash">): string {
@@ -146,7 +147,16 @@ export async function getOrCreateConnection(server: McpServerRowLike): Promise<M
     }
   }
   const connection = await createMcpConnection(server);
-  cache.set(key, { connection, serverId: server.id, configHash: server.configHash, inFlight: 0 });
+  const entry: CacheEntry = { connection, serverId: server.id, configHash: server.configHash };
+  cache.set(key, entry);
+  // A transport error or close drops the cached connection so the next call
+  // may reconnect (one client per server per id + configHash).
+  const loseConnection = () => {
+    if (cache.get(key) === entry) cache.delete(key);
+    void entry.connection.close().catch(() => undefined);
+  };
+  connection.client.onerror = () => loseConnection();
+  connection.client.onclose = () => loseConnection();
   return connection;
 }
 
@@ -158,6 +168,7 @@ export async function closeCachedConnection(key: string): Promise<void> {
 }
 
 export async function invalidateMcpServer(serverId: string, _revision?: number): Promise<void> {
+  void _revision;
   for (const [key, entry] of cache) {
     if (entry.serverId === serverId) {
       cache.delete(key);
@@ -177,23 +188,24 @@ export function activeMcpConnectionCount(): number {
 }
 
 export function acquireCallSlot(server: McpServerRowLike): () => void {
-  const key = connectionKey(server);
-  const existing = cache.get(key);
-  if (existing && existing.inFlight >= MCP_MAX_INFLIGHT_PER_SERVER) {
+  const serverId = server.id;
+  const serverCount = inFlightByServer.get(serverId) ?? 0;
+  if (serverCount >= MCP_MAX_INFLIGHT_PER_SERVER) {
     throw new Error(`MCP server has reached its ${MCP_MAX_INFLIGHT_PER_SERVER} concurrent call limit.`);
   }
   if (totalInFlight >= MCP_MAX_INFLIGHT_TOTAL) {
     throw new Error(`The worker has reached its ${MCP_MAX_INFLIGHT_TOTAL} concurrent MCP call limit.`);
   }
-  if (existing) existing.inFlight += 1;
+  inFlightByServer.set(serverId, serverCount + 1);
   totalInFlight += 1;
   let released = false;
   return () => {
     if (released) return;
     released = true;
     totalInFlight = Math.max(0, totalInFlight - 1);
-    const current = cache.get(key);
-    if (current) current.inFlight = Math.max(0, current.inFlight - 1);
+    const current = (inFlightByServer.get(serverId) ?? 1) - 1;
+    if (current > 0) inFlightByServer.set(serverId, current);
+    else inFlightByServer.delete(serverId);
   };
 }
 

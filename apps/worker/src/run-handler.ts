@@ -12,6 +12,7 @@ import {
 import type { OllamaClient } from "@fuse/ollama";
 import { AgentRunJobSchema, type AgentRunJobData } from "@fuse/queue";
 import { visibleBranch } from "@fuse/tasks";
+import { loadEnv } from "@fuse/config";
 import { loadMcpToolsForRun, recordSkillUsage, resolveSkillsForText, type ResolvedSkill } from "@fuse/extensions";
 
 const SUMMARY_MIN_MESSAGES = 20;
@@ -62,6 +63,19 @@ export async function handleAgentRun(job: Job<AgentRunJobData>, deps: AgentRunHa
 
   if (run.cancelRequested) {
     await db.agentRun.update({ where: { id: runId }, data: { status: "CANCELLED", completedAt: new Date() } });
+    const memoryRoot = loadEnv().FUSE_MEMORY_DIR;
+    const resolved = await resolveSkillsForText(run.userMessage.content, {
+      requestedSkills: run.requestedSkills ?? [],
+      memoryRoot
+    }).catch(() => null);
+    if (resolved?.selected.length) {
+      await recordSkillUsage(resolved.selected.map((skill) => ({
+        skillId: skill.id,
+        runId,
+        matchedBy: skill.matchedBy,
+        outcome: "CANCELLED"
+      })));
+    }
     return;
   }
 
@@ -100,19 +114,26 @@ export async function handleAgentRun(job: Job<AgentRunJobData>, deps: AgentRunHa
   };
 
   const requestedSkills = run.requestedSkills ?? [];
-  const resolvedSkills = await resolveSkillsForText(run.userMessage.content, { requestedSkills }).catch(() => null);
+  const memoryRoot = loadEnv().FUSE_MEMORY_DIR;
+  const runStartedAt = Date.now();
+  const resolvedSkills = await resolveSkillsForText(run.userMessage.content, { requestedSkills, memoryRoot }).catch(() => null);
   const skillContext = resolvedSkills && resolvedSkills.context.skills.length > 0 ? resolvedSkills.context : undefined;
   for (const skill of resolvedSkills?.selected ?? []) {
     await onEvent("skill.matched", { slug: skill.slug, name: skill.name, matchedBy: skill.matchedBy }).catch(() => undefined);
   }
+  if (resolvedSkills?.ignoredRequestedSkills?.length) {
+    await onEvent("skill.selection_ignored", { slugs: resolvedSkills.ignoredRequestedSkills }).catch(() => undefined);
+  }
   const recordUsage = async (outcome: "COMPLETED" | "FAILED" | "CANCELLED"): Promise<void> => {
     const selected: ResolvedSkill[] = resolvedSkills?.selected ?? [];
     if (selected.length === 0) return;
+    const durationMs = Math.max(0, Date.now() - runStartedAt);
     await recordSkillUsage(selected.map((skill) => ({
       skillId: skill.id,
       runId,
       matchedBy: skill.matchedBy,
-      outcome
+      outcome,
+      durationMs
     })));
   };
 
@@ -271,5 +292,30 @@ export async function failAgentRunFromDlq(runId: string, message?: string): Prom
     },
     data: { status: "FAILED", error, completedAt: new Date() }
   });
-  return updated.count === 1;
+  if (updated.count !== 1) return false;
+  const run = await db.agentRun.findUnique({
+    where: { id: runId },
+    select: {
+      requestedSkills: true,
+      startedAt: true,
+      userMessage: { select: { content: true } }
+    }
+  });
+  if (!run?.userMessage) return true;
+  const memoryRoot = loadEnv().FUSE_MEMORY_DIR;
+  const resolved = await resolveSkillsForText(run.userMessage.content, {
+    requestedSkills: run.requestedSkills ?? [],
+    memoryRoot
+  }).catch(() => null);
+  if (resolved && resolved.selected.length > 0) {
+    const durationMs = Math.max(0, Date.now() - (run.startedAt?.getTime() ?? Date.now()));
+    await recordSkillUsage(resolved.selected.map((skill) => ({
+      skillId: skill.id,
+      runId,
+      matchedBy: skill.matchedBy,
+      outcome: "FAILED",
+      durationMs
+    })));
+  }
+  return true;
 }

@@ -3,7 +3,7 @@ import { promises as dnsPromises } from "node:dns";
 import { Agent, fetch as undiciFetch } from "undici";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
-import { classifyIp, isBlockedIp } from "./ip";
+import { classifyIp } from "./ip";
 import { isLoopbackHost, validateHttpUrl } from "./config";
 
 export const ALLOWED_ENV_KEYS = [

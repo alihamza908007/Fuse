@@ -61,6 +61,9 @@ export async function importSkill(request: SkillImportRequest, memoryRoot: strin
   const skill = await db.skill.findUnique({ where: { id: request.skillId } });
   if (!skill) return { ok: false, code: "SKILL_NOT_FOUND", message: "Skill not found." };
   if (!skill.originPath) return { ok: false, code: "SKILL_NOT_FOUND", message: "Skill has no source path." };
+  if (skill.source !== "EXTERNAL") {
+    return { ok: false, code: "INVALID_SOURCE", message: "Only external skills can be imported." };
+  }
   const skillDir = path.dirname(skill.originPath);
 
   // Pre-check: the source must still match the previewed hashes.
@@ -76,7 +79,8 @@ export async function importSkill(request: SkillImportRequest, memoryRoot: strin
   const destination = path.join(memoryRoot, "skills", "imported", skill.slug);
   let tempDir: string | null = null;
   try {
-    tempDir = await fs.mkdtemp(path.join(memoryRoot, ".import-"));
+    await fs.mkdir(path.join(memoryRoot, "skills", "imported"), { recursive: true });
+    tempDir = await fs.mkdtemp(path.join(memoryRoot, "skills", "imported", ".import-"));
     await stageCopy(skillDir, tempDir);
     // Verify the staged copy, not just the source.
     const stagedContentHash = await hashSkillFile(path.join(tempDir, "SKILL.md")).catch(() => null);

@@ -33,24 +33,24 @@ export function sanitizeToolName(rawName: string): string {
 }
 
 export function buildExposedName(serverSlug: string, rawToolName: string, taken?: Set<string>): string {
-  const prefix = `mcp__${serverSlug}__`;
+  const slug = sanitizeToolName(serverSlug);
   const sanitized = sanitizeToolName(rawToolName);
-  let candidate = `${prefix}${sanitized}`;
-  if (candidate.length > 64) {
-    const suffix = sha256Hex(`${serverSlug}:${rawToolName}`).slice(0, 8);
-    const room = Math.max(1, 64 - prefix.length - suffix.length - 1);
-    candidate = `${prefix}${sanitized.slice(0, room)}_${suffix}`;
-  }
-  if (taken?.has(candidate)) {
-    const suffix = sha256Hex(`${serverSlug}:${rawToolName}`).slice(0, 8);
-    const room = Math.max(1, 64 - prefix.length - suffix.length - 1);
-    candidate = `${prefix}${sanitized.slice(0, room)}_${suffix}`;
-    let counter = 1;
-    while (taken.has(candidate)) {
-      const indexed = sha256Hex(`${serverSlug}:${rawToolName}:${counter}`).slice(0, 8);
-      candidate = `${prefix}${sanitized.slice(0, room)}_${indexed}`;
-      counter += 1;
-    }
+  const simple = `mcp__${slug}__${sanitized}`;
+  if (simple.length <= 64 && !taken?.has(simple)) return simple;
+  // Exposed names are capped at 64 characters. Budget: "mcp__" (5) + "__" (2)
+  // + "_" (1) + 8-char suffix leaves 48 characters for slug + tool name.
+  const suffixFor = (value: string) => sha256Hex(value).slice(0, 8);
+  const build = (suffix: string): string => {
+    const room = Math.max(2, 64 - 5 - 2 - 1 - suffix.length);
+    const slugRoom = Math.max(1, Math.min(slug.length, 20, room - 1));
+    const baseRoom = Math.max(1, room - slugRoom);
+    return `mcp__${slug.slice(0, slugRoom)}__${sanitized.slice(0, baseRoom)}_${suffix}`;
+  };
+  let candidate = build(suffixFor(`${serverSlug}:${rawToolName}`));
+  let counter = 1;
+  while (taken?.has(candidate)) {
+    candidate = build(suffixFor(`${serverSlug}:${rawToolName}:${counter}`));
+    counter += 1;
   }
   return candidate;
 }

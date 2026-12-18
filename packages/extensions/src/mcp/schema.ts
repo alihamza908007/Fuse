@@ -102,7 +102,7 @@ export function validateInputSchema(input: unknown): InputSchemaValidation {
       }
       const properties = isPlainObject(node.properties) ? node.properties : {};
       for (const requirement of node.required as string[]) {
-        if (!(requirement in properties)) {
+        if (!Object.hasOwn(properties, requirement)) {
           errors.push(`required property "${requirement}" is not declared at ${path || "root"}.`);
           return;
         }
@@ -179,18 +179,18 @@ export function validateArguments(schema: unknown, args: unknown): ArgumentValid
       const properties = isPlainObject(node.properties) ? node.properties : {};
       if (Array.isArray(node.required)) {
         for (const requirement of node.required as unknown[]) {
-          if (typeof requirement === "string" && !(requirement in value)) {
+          if (typeof requirement === "string" && !Object.hasOwn(value, requirement)) {
             errors.push(`${label}: missing required property "${requirement}"`);
           }
         }
       }
       if (node.additionalProperties === false) {
         for (const key of Object.keys(value)) {
-          if (!(key in properties)) errors.push(`${label}: unexpected property "${key}"`);
+          if (!Object.hasOwn(properties, key)) errors.push(`${label}: unexpected property "${key}"`);
         }
       }
       for (const [key, childSchema] of Object.entries(properties)) {
-        if (key in value) visit(childSchema, value[key], path ? `${path}.${key}` : key);
+        if (Object.hasOwn(value, key)) visit(childSchema, value[key], path ? `${path}.${key}` : key);
       }
     }
   };

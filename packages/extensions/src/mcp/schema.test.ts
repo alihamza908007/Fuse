@@ -96,4 +96,21 @@ describe("validateArguments", () => {
     expect(validateArguments(schema, { name: "x", extra: true }).ok).toBe(false);
     expect(validateArguments(schema, { name: "x", nested: { count: 1, extra: 1 } }).ok).toBe(false);
   });
+
+  it("does not treat prototype keys as declared or as satisfying required", () => {
+    expect(validateArguments(schema, { name: "x", toString: 1 }).ok).toBe(false);
+    expect(validateArguments(schema, { name: "x", constructor: 1 }).ok).toBe(false);
+    const inherited = Object.create({ name: "x" }) as Record<string, unknown>;
+    expect(validateArguments(schema, inherited).ok).toBe(false);
+  });
+
+  it("rejects enum values nested inside arrays", () => {
+    const enumSchema = {
+      type: "object",
+      properties: { modes: { type: "array", items: { type: "string", enum: ["a", "b"] } } },
+      additionalProperties: false
+    };
+    expect(validateArguments(enumSchema, { modes: ["a"] }).ok).toBe(true);
+    expect(validateArguments(enumSchema, { modes: ["c"] }).ok).toBe(false);
+  });
 });

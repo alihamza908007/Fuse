@@ -2,7 +2,8 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { db } from "@fuse/database";
-import { parseSkillFrontmatter, type ParsedSkillFrontmatter } from "./frontmatter";
+import { parseSkillFrontmatter } from "./frontmatter";
+import { resolveSkillRootPath } from "./settings";
 import { slugify } from "./slug";
 
 export interface SkillRootConfig {
@@ -41,6 +42,10 @@ export interface SkillRecord {
 export interface DiscoveryOutcome {
   skills: SkillRecord[];
   diagnostics: SkillDiagnostic[];
+}
+
+export interface DiscoverSkillsOptions {
+  memoryRoot?: string;
 }
 
 const MAX_DEPTH = 3;
@@ -93,16 +98,25 @@ export async function hashSkillBundleForSkillMdEntry(skillMd: string): Promise<s
 /** Find every directory (within depth) that directly contains a SKILL.md. */
 export async function findSkillDirs(rootPath: string, maxDepth = MAX_DEPTH): Promise<string[]> {
   const dirs: string[] = [];
+  let visitedEntries = 0;
+  const root = resolveSkillRootPath(rootPath);
   async function walk(dir: string, depth: number): Promise<void> {
-    if (depth > maxDepth) return;
+    if (depth > maxDepth || visitedEntries >= MAX_FILES_PER_SCAN) return;
     let entries: import("node:fs").Dirent[];
     try {
       entries = await fs.readdir(dir, { withFileTypes: true });
     } catch {
       return;
     }
+    entries.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
+    if (entries.some((entry) => entry.name === "SKILL.md")) {
+      dirs.push(dir);
+      return;
+    }
     for (const entry of entries) {
       if (entry.name.startsWith(".")) continue;
+      if (visitedEntries >= MAX_FILES_PER_SCAN) return;
+      visitedEntries += 1;
       const full = path.join(dir, entry.name);
       let stat: import("node:fs").Stats;
       try {
@@ -111,15 +125,12 @@ export async function findSkillDirs(rootPath: string, maxDepth = MAX_DEPTH): Pro
         continue;
       }
       if (stat.isDirectory()) {
-        if ((await fs.readdir(full)).includes("SKILL.md")) {
-          dirs.push(full);
-          continue;
-        }
         await walk(full, depth + 1);
       }
     }
   }
-  await walk(path.resolve(rootPath), 0);
+  await walk(root, 0);
+  dirs.sort();
   return dirs;
 }
 
@@ -132,7 +143,7 @@ async function fileIsReadable(file: string): Promise<boolean> {
   }
 }
 
-async function resolveInsideRoot(root: string, file: string): Promise<boolean> {
+async function isInsideRoot(root: string, file: string): Promise<boolean> {
   try {
     const realRoot = await fs.realpath(root);
     const realFile = await fs.realpath(file);
@@ -142,69 +153,76 @@ async function resolveInsideRoot(root: string, file: string): Promise<boolean> {
   }
 }
 
-async function skillInstructions(file: string): Promise<string> {
-  const content = await fs.readFile(file, "utf8");
-  const parsed = parseSkillFrontmatter(content);
-  if (!parsed.ok) throw new Error("unparseable SKILL.md");
-  return content.slice(content.indexOf("\n---") + 4);
+interface ParsedSkillBundle {
+  name: string;
+  description: string;
+  version: string | null;
+  license: string | null;
+  instructions: string;
+  allowedTools: string[];
+  metadata: Record<string, unknown> | null;
+  contentHash: string;
+  bundleHash: string;
 }
 
-export async function discoverSkills(roots: SkillRootConfig[]): Promise<DiscoveryOutcome> {
+type BundleResult = { ok: true; bundle: ParsedSkillBundle } | { ok: false; reason: string };
+
+async function readSkillBundle(skillMd: string): Promise<BundleResult> {
+  if (!(await fileIsReadable(skillMd))) {
+    return { ok: false, reason: "SKILL.md is missing or larger than 1 MB" };
+  }
+  let content: string;
+  try {
+    content = await fs.readFile(skillMd, "utf8");
+  } catch {
+    return { ok: false, reason: "SKILL.md could not be read" };
+  }
+  const parsed = parseSkillFrontmatter(content);
+  if (!parsed.ok) {
+    return { ok: false, reason: parsed.reason };
+  }
+  try {
+    return {
+      ok: true,
+      bundle: {
+        name: parsed.data.name,
+        description: parsed.data.description,
+        version: parsed.data.version ?? null,
+        license: parsed.data.license ?? null,
+        instructions: parsed.body,
+        allowedTools: parsed.data.allowedTools ?? [],
+        metadata: parsed.data.metadata ?? null,
+        contentHash: await hashSkillFile(skillMd),
+        bundleHash: await hashSkillBundleForSkillMd(skillMd)
+      }
+    };
+  } catch {
+    return { ok: false, reason: "skill body could not be read" };
+  }
+}
+
+export async function discoverSkills(roots: SkillRootConfig[], options: DiscoverSkillsOptions = {}): Promise<DiscoveryOutcome> {
   const skills: SkillRecord[] = [];
   const diagnostics: SkillDiagnostic[] = [];
-  const takenSlugs = new Set<string>((await db.skill.findMany({ select: { slug: true } })).map((s) => s.slug));
+  const takenSlugs = new Set<string>((await db.skill.findMany({ select: { slug: true } })).map((skill) => skill.slug));
 
   for (const root of roots) {
     if (!root.enabled) continue;
-    const skillDirs = await findSkillDirs(root.path);
+    const rootPath = resolveSkillRootPath(root.path);
+    const skillDirs = await findSkillDirs(rootPath);
     for (const dir of skillDirs) {
       const skillMd = path.join(dir, "SKILL.md");
       if (!(await fileIsReadable(skillMd))) {
         diagnostics.push({ path: skillMd, reason: "SKILL.md is missing or larger than 1 MB" });
         continue;
       }
-      if (!(await resolveInsideRoot(root.path, skillMd))) {
+      if (!(await isInsideRoot(rootPath, skillMd))) {
         diagnostics.push({ path: skillMd, reason: "symlink resolves outside the root" });
         continue;
       }
-      let content: string;
-      try {
-        content = await fs.readFile(skillMd, "utf8");
-      } catch {
-        diagnostics.push({ path: skillMd, reason: "SKILL.md could not be read" });
-        continue;
-      }
-      const parsed = parseSkillFrontmatter(content);
-      if (!parsed.ok) {
-        diagnostics.push({ path: skillMd, reason: parsed.reason });
-        continue;
-      }
-      let record: SkillRecord;
-      try {
-        record = {
-          id: `skill_${dir.replace(/[^a-z0-9]/gi, "_")}`,
-          slug: "",
-          name: parsed.data.name,
-          description: parsed.data.description,
-          version: parsed.data.version ?? null,
-          license: parsed.data.license ?? null,
-          source: "EXTERNAL",
-          originPath: skillMd,
-          storagePath: null,
-          instructions: await skillInstructions(skillMd),
-          allowedTools: parsed.data.allowedTools ?? [],
-          metadata: parsed.data.metadata ?? null,
-          permissions: null,
-          enabled: false,
-          contentHash: await hashSkillFile(skillMd),
-          bundleHash: await hashSkillBundleForSkillMd(skillMd),
-          createdAt: new Date(),
-          updatedAt: new Date()
-        };
-        record.slug = slugify(record.name, takenSlugs);
-        takenSlugs.add(record.slug);
-      } catch {
-        diagnostics.push({ path: skillMd, reason: "skill body could not be read" });
+      const result = await readSkillBundle(skillMd);
+      if (!result.ok) {
+        diagnostics.push({ path: skillMd, reason: result.reason });
         continue;
       }
       const existing = await db.skill.findUnique({ where: { originPath: skillMd } });
@@ -213,31 +231,116 @@ export async function discoverSkills(roots: SkillRootConfig[]): Promise<Discover
         continue;
       }
       if (existing) {
-        // Re-scan refreshes instructions/content hash but preserves enabled/source.
-        const updateData = {
-          instructions: record.instructions,
-          name: record.name,
-          description: record.description,
-          version: record.version,
-          license: record.license,
-          allowedTools: record.allowedTools,
-          metadata: record.metadata ?? undefined,
-          contentHash: record.contentHash,
-          bundleHash: record.bundleHash
-        } as never;
-        const refreshed = await db.skill.update({ where: { id: existing.id }, data: updateData });
-        skills.push(refreshed as unknown as SkillRecord);
-      } else {
-        const { metadata, permissions, ...rest } = record;
-        const createData = {
-          ...rest,
-          metadata: metadata ?? undefined,
-          permissions: permissions ?? undefined
-        } as never;
-        const created = await db.skill.create({ data: createData });
-        skills.push(created as unknown as SkillRecord);
+        takenSlugs.add(existing.slug);
+        const updated = await db.skill.update({
+          where: { id: existing.id },
+          data: {
+            instructions: result.bundle.instructions,
+            name: result.bundle.name,
+            description: result.bundle.description,
+            version: result.bundle.version,
+            license: result.bundle.license,
+            allowedTools: result.bundle.allowedTools,
+            metadata: result.bundle.metadata ?? undefined,
+            contentHash: result.bundle.contentHash,
+            bundleHash: result.bundle.bundleHash
+          } as never
+        });
+        skills.push(updated as unknown as SkillRecord);
+        continue;
       }
+      const slug = slugify(result.bundle.name, takenSlugs);
+      takenSlugs.add(slug);
+      const created = await db.skill.create({
+        data: {
+          id: `skill_${slug}`,
+          slug,
+          name: result.bundle.name,
+          description: result.bundle.description,
+          version: result.bundle.version,
+          license: result.bundle.license,
+          source: "EXTERNAL",
+          originPath: skillMd,
+          storagePath: null,
+          instructions: result.bundle.instructions,
+          allowedTools: result.bundle.allowedTools,
+          metadata: result.bundle.metadata ?? undefined,
+          permissions: undefined,
+          enabled: false,
+          contentHash: result.bundle.contentHash,
+          bundleHash: result.bundle.bundleHash
+        } as never
+      });
+      skills.push(created as unknown as SkillRecord);
     }
   }
+
+  if (options.memoryRoot) {
+    const memoryRoot = path.resolve(options.memoryRoot);
+    const importedRoot = path.join(memoryRoot, "skills", "imported");
+    const importedDirs = await findSkillDirs(importedRoot);
+    for (const dir of importedDirs) {
+      const skillMd = path.join(dir, "SKILL.md");
+      if (!(await fileIsReadable(skillMd))) {
+        diagnostics.push({ path: skillMd, reason: "SKILL.md is missing or larger than 1 MB" });
+        continue;
+      }
+      if (!(await isInsideRoot(memoryRoot, skillMd))) {
+        diagnostics.push({ path: skillMd, reason: "symlink resolves outside the memory root" });
+        continue;
+      }
+      const result = await readSkillBundle(skillMd);
+      if (!result.ok) {
+        diagnostics.push({ path: skillMd, reason: result.reason });
+        continue;
+      }
+      const storagePath = path.relative(memoryRoot, dir);
+      const existing = await db.skill.findUnique({ where: { storagePath } });
+      if (existing) {
+        takenSlugs.add(existing.slug);
+        const refreshed = await db.skill.update({
+          where: { id: existing.id },
+          data: {
+            instructions: result.bundle.instructions,
+            name: result.bundle.name,
+            description: result.bundle.description,
+            version: result.bundle.version,
+            license: result.bundle.license,
+            allowedTools: result.bundle.allowedTools,
+            metadata: result.bundle.metadata ?? undefined,
+            contentHash: result.bundle.contentHash,
+            bundleHash: result.bundle.bundleHash,
+            source: "IMPORTED"
+          } as never
+        });
+        skills.push(refreshed as unknown as SkillRecord);
+        continue;
+      }
+      const slug = slugify(result.bundle.name, takenSlugs);
+      takenSlugs.add(slug);
+      const created = await db.skill.create({
+        data: {
+          id: `skill_${slug}`,
+          slug,
+          name: result.bundle.name,
+          description: result.bundle.description,
+          version: result.bundle.version,
+          license: result.bundle.license,
+          source: "IMPORTED",
+          originPath: null,
+          storagePath,
+          instructions: result.bundle.instructions,
+          allowedTools: result.bundle.allowedTools,
+          metadata: result.bundle.metadata ?? undefined,
+          permissions: undefined,
+          enabled: false,
+          contentHash: result.bundle.contentHash,
+          bundleHash: result.bundle.bundleHash
+        } as never
+      });
+      skills.push(created as unknown as SkillRecord);
+    }
+  }
+
   return { skills, diagnostics };
 }

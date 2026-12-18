@@ -93,23 +93,31 @@ export interface SkillBlock {
 
 export function buildSkillContext(skills: SkillLike[], options: { maxInstructionsChars?: number; tokenBudget?: number } = {}): SkillBlock {
   const maxInstructionsChars = options.maxInstructionsChars ?? 6000;
-  const tokenBudget = options.tokenBudget ?? Math.min(2000, 2000);
+  const tokenBudget = Math.max(0, options.tokenBudget ?? 2000);
   const blocks: SkillBlockSkill[] = [];
   let usedTokens = 0;
   let truncated = false;
   for (const skill of skills) {
+    const remainingTokens = tokenBudget - usedTokens;
+    if (remainingTokens <= 0) {
+      truncated = true;
+      break;
+    }
     let instructions = skill.instructions;
     if (instructions.length > maxInstructionsChars) {
       instructions = instructions.slice(0, maxInstructionsChars);
       truncated = true;
     }
     const cost = Math.ceil(instructions.length / 4);
-    if (blocks.length > 0 && usedTokens + cost > tokenBudget) {
+    if (cost > remainingTokens) {
       truncated = true;
+      if (usedTokens > 0) break;
+      instructions = instructions.slice(0, remainingTokens * 4);
+      blocks.push({ slug: skill.slug, name: skill.name, instructions });
       break;
     }
     blocks.push({ slug: skill.slug, name: skill.name, instructions });
-    usedTokens += cost;
+    usedTokens += Math.ceil(instructions.length / 4);
   }
   return { skills: blocks, truncated };
 }

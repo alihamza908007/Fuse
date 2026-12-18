@@ -54,6 +54,10 @@ export const SkillImportJobSchema = z.object({
   bundleHash: z.string().min(1)
 });
 
+export const SkillSummarySchema = SkillSchema.omit({ instructions: true }).extend({
+  usageCount: z.number().int().min(0)
+});
+
 export const RedactedSecretSchema = z.object({
   key: z.string().min(1).max(200),
   value: z.literal("<redacted>").optional()
@@ -132,6 +136,7 @@ export const ExtensionsJobSchema = z.union([
 ]);
 
 export type Skill = z.infer<typeof SkillSchema>;
+export type SkillSummary = z.infer<typeof SkillSummarySchema>;
 export type SkillUsage = z.infer<typeof SkillUsageSchema>;
 export type SkillSettings = z.infer<typeof SkillSettingsSchema>;
 export type McpServer = z.infer<typeof McpServerSchema>;

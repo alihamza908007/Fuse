@@ -21,6 +21,18 @@ describe("MCP tool helpers", () => {
     expect(long).toBe(buildExposedName("server", "a".repeat(300)));
   });
 
+  it("sanitizes the server slug and keeps every exposed name within 64 characters", () => {
+    expect(buildExposedName("My-Server", "read_file")).toBe("mcp__my_server__read_file");
+    const longSlug = "a".repeat(80);
+    const longName = buildExposedName(longSlug, "b".repeat(300));
+    expect(longName.length).toBeLessThanOrEqual(64);
+    expect(longName).toMatch(/^[a-z0-9_]+$/);
+    expect(longName).toBe(buildExposedName(longSlug, "b".repeat(300)));
+    const shortSlugLongName = buildExposedName("s", "c".repeat(300));
+    expect(shortSlugLongName.length).toBeLessThanOrEqual(64);
+    expect(shortSlugLongName).toMatch(/^[a-z0-9_]+$/);
+  });
+
   it("hashes name, description and schema together", () => {
     const base = hashToolDefinition({ name: "x", description: "d", inputSchema: { type: "object", properties: {} } });
     expect(base).toBe(hashToolDefinition({ name: "x", description: "d", inputSchema: { type: "object", properties: {} } }));

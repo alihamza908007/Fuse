@@ -143,7 +143,7 @@ describe("skill discovery and import", () => {
       expect(rescan.skills).toHaveLength(0);
 
       const again = await importSkill({ skillId: row.id, bundleHash: row.bundleHash }, memoryRoot);
-      expect(again).toMatchObject({ ok: false, code: "DESTINATION_EXISTS" });
+      expect(again).toMatchObject({ ok: false, code: "INVALID_SOURCE", message: expect.stringContaining("external") });
     } finally {
       await fs.rm(root, { recursive: true, force: true });
       await fs.rm(memoryRoot, { recursive: true, force: true });

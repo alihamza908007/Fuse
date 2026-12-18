@@ -15,4 +15,13 @@ describe("slugify", () => {
     expect(slug).not.toBe("dup");
     expect(slug.startsWith("dup-")).toBe(true);
   });
+  test("falls back to a non-empty slug when the name has no slug characters", () => {
+    expect(slugify("!!!", new Set())).toBe("skill");
+  });
+  test("keeps colliding long slugs within 64 characters", () => {
+    const base = "a".repeat(64);
+    const slug = slugify(base, new Set([base]));
+    expect(slug.length).toBeLessThanOrEqual(64);
+    expect(slug).not.toBe(base);
+  });
 });

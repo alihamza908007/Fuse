@@ -4,6 +4,7 @@ import {
   hashMcpConfig,
   mergeSecretInput,
   redactSecretsInText,
+  redactedServerForApi,
   validateHttpUrl,
   validateMcpInput,
   verifyPreviewToken
@@ -85,5 +86,92 @@ describe("MCP config", () => {
 
   it("verifies preview tokens against their stored hash", () => {
     expect(verifyPreviewToken("token", null)).toBe(false);
+  });
+
+  it("preserves stored command/args on a partial env-only update of a STDIO server", () => {
+    const result = validateMcpInput({ env: { TOKEN: "new-value" } }, baseRow as never);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value?.command).toBe("node");
+      expect(result.value?.args).toEqual(["server.js"]);
+      expect(result.value?.env).toEqual({ TOKEN: "new-value" });
+      expect(result.value?.url).toBeNull();
+      expect(result.value?.headers).toEqual({});
+    }
+  });
+
+  it("preserves command/args when a repeated STDIO transport is sent without command/args", () => {
+    const result = validateMcpInput({ transport: "STDIO", env: { TOKEN: "<redacted>" } }, baseRow as never);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value?.command).toBe("node");
+      expect(result.value?.args).toEqual(["server.js"]);
+      expect(result.value?.env).toEqual({ TOKEN: "super-secret" });
+    }
+  });
+
+  it("preserves url/headers on a partial headers-only update of an HTTP server", () => {
+    const httpRow = {
+      ...baseRow,
+      transport: "HTTP" as const,
+      command: null,
+      args: [],
+      url: "https://example.com/mcp",
+      headers: { "X-Api-Key": "stored" }
+    };
+    const result = validateMcpInput({ headers: { "X-Trace": "<redacted>" } }, httpRow as never);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value?.url).toBe("https://example.com/mcp");
+      expect(result.value?.headers).toEqual({ "X-Api-Key": "stored" });
+    }
+  });
+
+  it("preserves url when a repeated HTTP transport is sent without url", () => {
+    const httpRow = {
+      ...baseRow,
+      transport: "HTTP" as const,
+      command: null,
+      args: [],
+      url: "https://example.com/mcp",
+      headers: {}
+    };
+    const result = validateMcpInput({ transport: "HTTP", headers: {} }, httpRow as never);
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.value?.url).toBe("https://example.com/mcp");
+  });
+
+  it("still requires command when the transport actually changes to STDIO without command", () => {
+    const httpRow = {
+      ...baseRow,
+      transport: "HTTP" as const,
+      command: null,
+      args: [],
+      url: "https://example.com/mcp",
+      headers: {}
+    };
+    const result = validateMcpInput({ transport: "STDIO" }, httpRow as never);
+    expect(result.ok).toBe(false);
+  });
+
+  it("redacts env/header values in API responses, showing only key names", () => {
+    const row = {
+      ...baseRow,
+      env: { TOKEN: "super-secret", OTHER: "value" },
+      headers: { "X-Api-Key": "k" }
+    };
+    const api = redactedServerForApi(row as never);
+    expect(api.env).toEqual([
+      { key: "OTHER", value: "<redacted>" },
+      { key: "TOKEN", value: "<redacted>" }
+    ]);
+    expect(api.headers).toEqual([{ key: "X-Api-Key", value: "<redacted>" }]);
+  });
+
+  it("never lets a masked placeholder create a credential", () => {
+    const kept = mergeSecretInput({ TOKEN: "stored" }, { NEW: "<redacted>" });
+    expect(kept).toEqual({ TOKEN: "stored" });
+    const replaced = mergeSecretInput({ TOKEN: "stored" }, { TOKEN: "brand-new" });
+    expect(replaced).toEqual({ TOKEN: "brand-new" });
   });
 });

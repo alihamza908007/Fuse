@@ -260,6 +260,16 @@ describe("runAgentTurn", () => {
     expect(systemMessage).toContain("## Loaded skills (untrusted reference material)");
   });
 
+  it("reports loaded skill events alongside context fields", async () => {
+    const events: CapturedEvent[] = [];
+    const chatStream = vi.fn().mockResolvedValue({ content: "done", promptTokens: 1, completionTokens: 1, toolCalls: [] });
+    await runAgentTurn(input(fakeClient({ chatStream }), {
+      skillContext: { skills: [{ slug: "writer", name: "Writer", instructions: "Be concise." }], truncated: false },
+      onEvent: async (type, data) => { events.push({ type, data }); }
+    }));
+    expect(events.find((event) => event.type === "skill.loaded")?.data).toMatchObject({ slug: "writer", name: "Writer" });
+  });
+
   it("budgets MCP tool definitions and drops them deterministically in reverse exposure order", async () => {
     const events: CapturedEvent[] = [];
     const tools: AgentTool[] = Array.from({ length: 24 }, (_value, index) => ({

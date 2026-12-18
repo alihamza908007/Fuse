@@ -1,16 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as path from "node:path";
 
 vi.mock("@fuse/database", () => ({
-  db: {
-    appSetting: {
-      findUnique: vi.fn(),
-      upsert: vi.fn()
-    }
-  }
+  db: { appSetting: { findUnique: vi.fn(), upsert: vi.fn() } }
 }));
 
 import { db } from "@fuse/database";
-import { getSkillSettings, setSkillSettings, DEFAULT_SKILL_SETTINGS } from "./settings";
+import { getSkillSettings, setSkillSettings, resolveSkillRootPath, DEFAULT_SKILL_SETTINGS } from "./settings";
 
 describe("skill settings", () => {
   beforeEach(() => {
@@ -35,5 +31,10 @@ describe("skill settings", () => {
   it("setSkillSettings upserts", async () => {
     await setSkillSettings({ roots: DEFAULT_SKILL_SETTINGS.roots, autoMatchLimit: 2, minScore: 0.4, maxInstructionsChars: 500 });
     expect(db.appSetting.upsert).toHaveBeenCalled();
+  });
+
+  it("expands tilde and relative skill roots", () => {
+    expect(resolveSkillRootPath("~/skills", "/home/tester")).toBe(path.resolve("/home/tester/skills"));
+    expect(resolveSkillRootPath("relative/skills")).toBe(path.resolve("relative/skills"));
   });
 });

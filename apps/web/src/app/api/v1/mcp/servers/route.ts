@@ -8,11 +8,19 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const servers = await db.mcpServer.findMany({
-    orderBy: { createdAt: "asc" },
-    include: { tools: { orderBy: { name: "asc" } } }
-  });
-  return Response.json({ servers: servers.map((server) => redactedServerForResponse(server)) });
+  try {
+    const servers = await db.mcpServer.findMany({
+      orderBy: { createdAt: "asc" },
+      include: { tools: { orderBy: { name: "asc" } } }
+    });
+    return Response.json({ servers: servers.map((server) => redactedServerForResponse(server)) });
+  } catch (error) {
+    console.error("MCP server list failed", { message: error instanceof Error ? error.message : "unknown" });
+    return Response.json(
+      { error: { code: "MCP_UNAVAILABLE", message: "MCP servers are temporarily unavailable." } },
+      { status: 503 }
+    );
+  }
 }
 
 export async function POST(request: Request) {

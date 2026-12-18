@@ -4,7 +4,8 @@ import { runAgentTurn, StaleClaimError, type AgentHistoryMessage, type AgentTurn
 import type { OllamaClient } from "@fuse/ollama";
 import { TaskJobSchema, type TaskJobData } from "@fuse/queue";
 import { claimTask, executeTask, heartbeatTask, visibleBranch, withClaim } from "@fuse/tasks";
-import { loadMcpToolsForRun, recordSkillUsage, resolveSkillsForText } from "@fuse/extensions";
+import { loadMcpToolsForRun, recordSkillUsage, resolveSkillsForText, type ResolvedSkill } from "@fuse/extensions";
+import { loadEnv } from "@fuse/config";
 import { emitTaskStatusEvent } from "./system-events";
 
 export interface TaskHandlerDeps {
@@ -62,41 +63,27 @@ export async function handleTask(job: Job<TaskJobData>, deps: TaskHandlerDeps): 
   }, 1_000);
 
   const baseRunTurn = deps.runTurn ?? runAgentTurn;
+  const memoryRoot = loadEnv().FUSE_MEMORY_DIR;
+  const recordedSteps = new Map<string, { taskId: string; selected: ResolvedSkill[]; startedAt: number }>();
   const runTurn = async (input: AgentTurnInput): Promise<AgentTurnResult> => {
-    const resolved = await resolveSkillsForText(input.userMessage, {}).catch(() => null);
+    const resolved = await resolveSkillsForText(input.userMessage, { memoryRoot }).catch(() => null);
     const skillContext = resolved && resolved.context.skills.length > 0 ? resolved.context : undefined;
     for (const skill of resolved?.selected ?? []) {
       await input.onEvent("skill.matched", { slug: skill.slug, name: skill.name, matchedBy: skill.matchedBy }).catch(() => undefined);
     }
-    const taskId = typeof input.metadata?.taskId === "string" ? input.metadata.taskId : undefined;
+    if (resolved) {
+      const turnTaskId = typeof input.metadata?.taskId === "string" ? input.metadata.taskId : taskId;
+      recordedSteps.set(input.runId, {
+        taskId: turnTaskId,
+        selected: resolved.selected,
+        startedAt: Date.now()
+      });
+    }
     const mcpTools = input.toolsEnabled
       ? await loadMcpToolsForRun({ onEvent: input.onEvent }).catch(() => [])
       : [];
     const extraTools = [...(input.extraTools ?? []), ...mcpTools];
-    try {
-      const result = await baseRunTurn({ ...input, skillContext, extraTools: extraTools.length > 0 ? extraTools : undefined });
-      if (resolved?.selected.length) {
-        await recordSkillUsage(resolved.selected.map((skill) => ({
-          skillId: skill.id,
-          runId: input.runId,
-          taskId,
-          matchedBy: skill.matchedBy,
-          outcome: "COMPLETED"
-        })));
-      }
-      return result;
-    } catch (error) {
-      if (resolved?.selected.length) {
-        await recordSkillUsage(resolved.selected.map((skill) => ({
-          skillId: skill.id,
-          runId: input.runId,
-          taskId,
-          matchedBy: skill.matchedBy,
-          outcome: "FAILED"
-        })));
-      }
-      throw error;
-    }
+    return baseRunTurn({ ...input, skillContext, extraTools: extraTools.length > 0 ? extraTools : undefined });
   };
 
   try {
@@ -119,8 +106,35 @@ export async function handleTask(job: Job<TaskJobData>, deps: TaskHandlerDeps): 
     await emitCurrentTaskStatus(taskId);
     throw error;
   } finally {
+    await finalizeTaskSkillUsage(taskId, recordedSteps);
     clearInterval(heartbeat);
     clearInterval(cancelPoll);
+  }
+}
+
+async function finalizeTaskSkillUsage(
+  taskId: string,
+  recordedSteps: Map<string, { taskId: string; selected: ResolvedSkill[]; startedAt: number }>
+): Promise<void> {
+  if (recordedSteps.size === 0) return;
+  const task = await db.task.findUnique({ where: { id: taskId }, select: { status: true } }).catch(() => null);
+  const steps = await db.taskStep.findMany({ where: { taskId }, select: { id: true, status: true } }).catch(() => []);
+  for (const [runId, info] of recordedSteps) {
+    const step = steps.find((candidate) => candidate.id === runId);
+    const outcome: "COMPLETED" | "FAILED" | "UNKNOWN" | "CANCELLED" =
+      task?.status === "CANCELLED" ? "CANCELLED"
+        : step?.status === "COMPLETED" ? "COMPLETED"
+          : step?.status === "FAILED" ? "FAILED"
+            : "UNKNOWN";
+    const durationMs = Math.max(0, Date.now() - info.startedAt);
+    await recordSkillUsage(info.selected.map((skill) => ({
+      skillId: skill.id,
+      runId,
+      taskId: info.taskId,
+      matchedBy: skill.matchedBy,
+      outcome,
+      durationMs
+    })));
   }
 }
 

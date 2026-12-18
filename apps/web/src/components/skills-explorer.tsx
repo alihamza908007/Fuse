@@ -16,7 +16,8 @@ type Skill = {
   source: SkillSource;
   originPath?: string | null;
   storagePath?: string | null;
-  instructions: string;
+  instructions?: string;
+  usageCount?: number;
   allowedTools: string[];
   enabled: boolean;
   contentHash: string;
@@ -305,7 +306,7 @@ export default function SkillsExplorer() {
                     <span className="skill-card-description">{skill.description}</span>
                     <span className="skill-card-meta">
                       <span className={skill.enabled ? "skill-state on" : "skill-state"}>{skill.enabled ? "Enabled" : "Disabled"}</span>
-                      <span>{usages[skill.id]?.length ?? 0} recent runs</span>
+                      <span>{skill.usageCount ?? usages[skill.id]?.length ?? 0} recent runs</span>
                     </span>
                   </button>
                   <button
@@ -388,9 +389,9 @@ export default function SkillsExplorer() {
 
                 <div className="skill-section-head">
                   <h3>Instructions</h3>
-                  <span>{selected.instructions.length.toLocaleString()} chars</span>
+                  <span>{(selected.instructions?.length ?? 0).toLocaleString()} chars</span>
                 </div>
-                <pre className="skill-instructions">{selected.instructions || "No instruction body found."}</pre>
+                <pre className="skill-instructions">{selected.instructions ?? "Loading full preview…"}</pre>
 
                 <div className="skill-section-head">
                   <h3>Recent usage</h3>

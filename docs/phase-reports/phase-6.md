@@ -1,7 +1,7 @@
 # Phase 6 — Skills and MCP Report
 
-**Verified:** 2026-12-16
-**Implementation status:** Phase 6 skills and MCP scope is implemented and verified against the isolated `fuse_test` database. Both Phase 6 migrations are applied to `fuse_test` and the development `fuse` database (`prisma migrate deploy`).
+**Verified:** 2026-12-18
+**Implementation status:** Phase 6 skills and MCP scope is implemented, audited and verified against the isolated `fuse_test` database. Both Phase 6 migrations are applied to `fuse_test` and the development `fuse` database (`prisma migrate deploy`).
 
 ## Delivered
 
@@ -21,17 +21,24 @@
   - `jobs.ts`: queued `mcp_test` admission/blocking checks, discovery persistence that revokes changed grants, preserves unchanged ones, keeps existing tools on incomplete listings, and `mcp_invalidate`.
 - Agent runtime: `AgentToolContext.signal` linked per call, abortable timeouts (built-ins 15 s, MCP 30 s), MCP tool-token budgeting (`min(1500, 20% of context budget)`, reverse exposure order), measured tool reservations when MCP tools exist (unchanged otherwise), and `skills`/`skillTokens`/`skillsTruncated` on `context.built`.
 - Worker: `mcp_test`/`mcp_invalidate` dispatch on the existing `extensions` queue, MCP tool loading for chat runs and task steps, `shutdownMcpClients()` on shutdown, `reconcileMcpAuditIntents()` at startup and `skill_import` handling.
-- MCP web APIs: `GET/POST /api/v1/mcp/servers`, `PATCH/DELETE /api/v1/mcp/servers/[id]`, `POST .../preview`, `POST .../authorize`, `POST .../test`, `PATCH /api/v1/mcp/tools/[id]` — same-origin mutation checks, Zod validation, redacted responses, `McpPermissionError` mapping, and `mcp_test`/`mcp_invalidate` enqueueing.
+- MCP web APIs: `GET/POST /api/v1/mcp/servers`, `PATCH/DELETE /api/v1/mcp/servers/[id]`, `POST .../preview`, `POST .../authorize`, `POST .../test`, `PATCH /api/v1/mcp/tools/[id]` — same-origin mutation checks, Zod validation, redacted responses, `McpPermissionError` mapping, sanitized 503s for database/queue failures, and `mcp_test`/`mcp_invalidate` enqueueing.
 - UI: a shared `SiteHeader` is used by Chat, Tasks, Skills, MCP, Memory, Automation, Command Center and Setup; the Automation page was rebuilt with structured cards, loading/error/notice states and responsive CSS; `/mcp` implements the ordered Save → Preview → Authorise → Test → enable server → enable tool flow with redacted secrets, `toolsComplete` warnings, delete confirmation and accessible states. No Tailwind was added; styles live in `globals.css`.
+
+## Post-implementation audit fixes
+
+- Conversations: `GET /api/v1/conversations`, `/search` and `/[id]` derive an `active` flag from the latest run (`QUEUED`, or `RUNNING` with a heartbeat within 90 s; stale `RUNNING` rows ignored) and surface sanitized 503s when the database is unreachable; the chat sidebar shows a green dot for active conversations and handles network/unavailable errors.
+- Skills: frontmatter parser handles CRLF, block lists and metadata; settings support `~`, `FUSE_SUPERPOWERS_SKILLS_DIR` and unresolved-path reporting; discovery rescans imported skills by `storagePath` with deterministic slugs/IDs and built-in seeding; matching enforces budgets/truncation; runtime escapes/truncates the skill block and emits `skill.loaded`; import requires `source === EXTERNAL` and stages inside an imported-only directory; slug derivation handles empty/colliding input; per-run requested skills are validated and ignored ones emit `skill.selection_ignored`; usage records default to `UNKNOWN` outcome, include `durationMs`, and are recorded on DLQ failures only when skills were selected.
+- MCP: per-server in-flight slots and id+configHash connection caching with cache eviction on error/close and reconnect; partial PATCH preserves transport when unchanged; argument/schema validation uses own-property checks (no prototype-key bypass) and validates enums/types at every nesting level; exposed names sanitize the server slug and stay within 64 characters; MCP server list and test routes return sanitized JSON 503s for database/queue failures; MCP server/tool discovery only deletes tools on complete listings and preserves unchanged grants.
 
 ## Verification results
 
 | Check | Result |
 | --- | --- |
 | `pnpm typecheck` | Passed across all workspace projects |
-| `pnpm test` | Passed: 43 files, 216 tests |
+| `pnpm test` | Passed: 59 files, 291 tests |
 | `pnpm test:integration` | Passed against isolated `fuse_test`: 22 files, 179 tests |
 | `pnpm build` (web) | Passed; `/mcp`, `/skills`, `/automation`, `/setup` and all existing routes built |
+| Live API check | `next start` on `127.0.0.1:3210`: `/api/v1/status`, `/api/v1/conversations`, `/api/v1/skills` and `/api/v1/mcp/servers` return 200 |
 | UI smoke check | `next start` on `127.0.0.1:3210`: `/setup`, `/automation`, `/skills` and `/mcp` return 200 and render the shared navigation |
 | Migrations | 16 migrations applied to `fuse_test` and `fuse`; the extensions FK migration verified with `prisma migrate deploy` |
 
@@ -71,6 +78,6 @@ DATABASE_URL="$TEST_URL" pnpm --filter @fuse/database exec prisma migrate deploy
 DATABASE_URL="$DATABASE_URL" pnpm --filter @fuse/database exec prisma migrate deploy
 ```
 
-## Not committed
+## Commit status
 
-The working tree remains uncommitted (skills/MCP implementation, UI changes and the FK migration). Commit only after review.
+Phase 6 implementation and audit fixes are committed together on the current branch, building on `312de4d`.

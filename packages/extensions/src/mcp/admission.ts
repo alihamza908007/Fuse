@@ -52,13 +52,6 @@ async function lockServerRow(tx: Tx, serverId: string): Promise<void> {
   await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "McpServer" WHERE "id" = ${serverId} FOR UPDATE`;
 }
 
-async function loadServerWithTools(tx: Tx | typeof db, serverId: string): Promise<(McpServerRowLike & { tools: McpServerRowLike["tools"] }) | null> {
-  return (tx as Tx).mcpServer.findUnique({
-    where: { id: serverId },
-    include: { tools: { orderBy: { name: "asc" } } }
-  }) as Promise<(McpServerRowLike & { tools: McpServerRowLike["tools"] }) | null>;
-}
-
 function normalizedToConfig(value: ReturnType<typeof validateMcpInput>["value"]): McpConfigShape {
   if (!value) throw new Error("Missing normalized MCP config.");
   return {
@@ -155,8 +148,6 @@ export async function updateMcpServer(id: string, input: McpUpdateInput) {
       "transport", "command", "args", "env", "clearEnv", "url", "headers", "clearHeaders", "allowPrivateNetwork"
     ];
     const configRequested = configKeys.some((key) => key in input && input[key] !== undefined);
-    let current = existing;
-    let configChanged = false;
     let authorizationInvalidated = false;
     let revokedCount = 0;
 
@@ -168,7 +159,6 @@ export async function updateMcpServer(id: string, input: McpUpdateInput) {
       const nextConfig = normalizedToConfig(validation.value);
       const nextHash = hashMcpConfig(nextConfig);
       if (nextHash !== existing.configHash) {
-        configChanged = true;
         authorizationInvalidated = existing.authorizedAt !== null || existing.previewTokenHash !== null;
         // A config change revokes every associated tool grant (enabled tools are counted for the audit summary).
         revokedCount = existing.tools.filter((tool) => tool.enabled).length;

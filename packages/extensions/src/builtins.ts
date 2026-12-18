@@ -9,12 +9,10 @@ import { findSkillDirs, hashSkillBundleForSkillMd, hashSkillFile } from "./disco
 export const BUILTIN_SKILLS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "skills", "builtin");
 
 export async function seedBuiltinSkills(root: string = BUILTIN_SKILLS_DIR): Promise<void> {
-  let dirs: string[];
-  try {
-    dirs = await findSkillDirs(root);
-  } catch {
-    return;
-  }
+  const dirs = (await findSkillDirs(root)).sort();
+  if (dirs.length === 0) return;
+  const takenSlugs = new Set<string>((await db.skill.findMany({ select: { slug: true } })).map((skill) => skill.slug));
+
   for (const dir of dirs) {
     const skillMd = path.join(dir, "SKILL.md");
     let content: string;
@@ -25,44 +23,48 @@ export async function seedBuiltinSkills(root: string = BUILTIN_SKILLS_DIR): Prom
     }
     const parsed = parseSkillFrontmatter(content);
     if (!parsed.ok) continue;
-    const originPath = skillMd;
-    const existing = await db.skill.findUnique({ where: { originPath } });
+    const contentHash = await hashSkillFile(skillMd);
+    const bundleHash = await hashSkillBundleForSkillMd(skillMd);
+    const existing = await db.skill.findUnique({ where: { originPath: skillMd } });
     if (existing) {
-      // Re-seeding updates instructions/content hash but preserves enabled.
+      takenSlugs.add(existing.slug);
       await db.skill.update({
         where: { id: existing.id },
         data: {
-          instructions: content.slice(content.indexOf("\n---") + 4),
+          instructions: parsed.body,
           name: parsed.data.name,
           description: parsed.data.description,
-          version: parsed.data.version ?? existing.version,
-          license: parsed.data.license ?? existing.license,
-          contentHash: await hashSkillFile(skillMd),
-          bundleHash: await hashSkillBundleForSkillMd(skillMd)
+          version: parsed.data.version ?? null,
+          license: parsed.data.license ?? null,
+          allowedTools: parsed.data.allowedTools ?? [],
+          metadata: parsed.data.metadata ?? undefined,
+          source: "BUILTIN",
+          contentHash,
+          bundleHash
         } as never
       });
       continue;
     }
+    const slug = slugify(parsed.data.name, takenSlugs);
+    takenSlugs.add(slug);
     await db.skill.create({
       data: {
-        id: `skill_${dir.replace(/[^a-z0-9]/gi, "_")}`,
-        slug: slugify(parsed.data.name, new Set()),
+        id: `builtin_${slug}`,
+        slug,
         name: parsed.data.name,
         description: parsed.data.description,
         version: parsed.data.version ?? null,
         license: parsed.data.license ?? null,
         source: "BUILTIN",
-        originPath,
+        originPath: skillMd,
         storagePath: null,
-        instructions: content.slice(content.indexOf("\n---") + 4),
+        instructions: parsed.body,
         allowedTools: parsed.data.allowedTools ?? [],
-        metadata: parsed.data.metadata ?? null,
-        permissions: null,
+        metadata: parsed.data.metadata ?? undefined,
+        permissions: undefined,
         enabled: false,
-        contentHash: await hashSkillFile(skillMd),
-        bundleHash: await hashSkillBundleForSkillMd(skillMd),
-        createdAt: new Date(),
-        updatedAt: new Date()
+        contentHash,
+        bundleHash
       } as never
     });
   }

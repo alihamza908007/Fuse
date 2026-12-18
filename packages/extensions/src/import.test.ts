@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { createHash } from "node:crypto";
 
 vi.mock("@fuse/database", () => ({
   db: {
@@ -36,6 +35,7 @@ async function setupSkill() {
   const skill = {
     id: "s1",
     slug: "alpha",
+    source: "EXTERNAL",
     originPath: skillMd,
     contentHash: await hashSkillFile(skillMd),
     bundleHash: await hashSkillBundleForSkillMd(skillMd)

@@ -75,5 +75,6 @@ The migration enables `vector`; setup verification fails if it is missing.
 - **Phase 3 — Durable tasks:** queueing, steps, checkpoints, retries, pause/resume/cancel, restart recovery, approvals and the artifact sandbox. See `docs/phase-reports/phase-3.md`.
 - **Phase 4 — Dreaming:** scheduled and manual consolidation, proposals, conflict detection, run inspection and guarded rollback. See `docs/phase-reports/phase-4.md`.
 - **Phase 5 — Proactivity:** schedules, reminders, standing instructions, heartbeats, SystemEvent rules, notification dedupe/quiet hours and the Automation Center. See `docs/phase-reports/phase-5.md`. Native macOS notifications are opt-in via `FUSE_MACOS_NOTIFICATIONS=1` (in-app delivery remains the default and every native notification is also recorded in-app).
+- **Phase 6 — Skills and MCP:** skill discovery/import/matching/usage, MCP authorisation/server/tool enablement, audit and web manager UI. See `docs/phase-reports/phase-6.md`. Product polish (Phase 7) and hardening/evaluation (Phase 8) remain later roadmap phases.
 
-Skills/MCP (Phase 6), product polish (Phase 7) and hardening/evaluation (Phase 8) remain later roadmap phases.
+If the chat sidebar reports conversations unavailable or `/api/v1/conversations` returns `503`, the web app is running but PostgreSQL is unreachable. Start Docker Desktop and run `pnpm db:up`, then check `pnpm db:deploy` and `GET /api/v1/status`.

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import MarkdownMessage from "./markdown-message";
 
-type Conversation = { id: string; title: string; updatedAt: string; _count?: { messages: number } };
+type Conversation = { id: string; title: string; updatedAt: string; active?: boolean; _count?: { messages: number } };
 type Message = { id: string; role: "USER" | "ASSISTANT" | "SYSTEM"; content: string; createdAt: string; modelName?: string | null };
 type RunState = { id: string; status: "queued" | "running" | "completed" | "failed" | "cancelled"; error?: string | null; messages: Message[] };
 type ChatSkill = { id: string; slug: string; name: string; description: string; source: string; enabled: boolean };
@@ -32,17 +32,34 @@ export default function ChatWorkspace() {
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const refreshConversations = useCallback(async () => {
-    const response = await fetch("/api/v1/conversations", { cache: "no-store" });
-    if (response.ok) setConversations(await response.json());
+    try {
+      const response = await fetch("/api/v1/conversations", { cache: "no-store" });
+      if (!response.ok) {
+        setConversations([]);
+        setNotice("Conversations are temporarily unavailable. Check that the local database is running.");
+        return;
+      }
+      setConversations(await response.json());
+    } catch {
+      setConversations([]);
+      setNotice("Conversations are temporarily unavailable. Check that the local database is running.");
+    }
   }, []);
 
   const openConversation = useCallback(async (id: string) => {
-    const response = await fetch(`/api/v1/conversations/${id}`, { cache: "no-store" });
-    if (!response.ok) return;
-    const data = await response.json();
-    setConversationId(id);
-    setMessages(data.messages);
-    setNotice("");
+    try {
+      const response = await fetch(`/api/v1/conversations/${id}`, { cache: "no-store" });
+      if (!response.ok) {
+        setNotice("This conversation is temporarily unavailable. Try again once the local database is running.");
+        return;
+      }
+      const data = await response.json();
+      setConversationId(id);
+      setMessages(data.messages);
+      setNotice("");
+    } catch {
+      setNotice("This conversation is temporarily unavailable. Try again once the local database is running.");
+    }
   }, []);
 
   useEffect(() => {
@@ -243,8 +260,9 @@ export default function ChatWorkspace() {
         <input className="conversation-search" aria-label="Search conversations" placeholder="Search conversations…" value={search} onChange={(event) => setSearch(event.target.value)} />
         <nav className="conversation-list" aria-label="Conversations">
           {(search.trim() ? searchResults : conversations).map((conversation) => (
-            <button key={conversation.id} className={`conversation-link ${conversation.id === conversationId ? "selected" : ""}`} onClick={() => void openConversation(conversation.id)}>
+            <button key={conversation.id} className={`conversation-link ${conversation.id === conversationId ? "selected" : ""}`} aria-label={conversation.active ? `${conversation.title} — active run` : conversation.title} onClick={() => void openConversation(conversation.id)}>
               <span className="conversation-icon">◌</span><span className="conversation-title">{conversation.title}</span>
+              {conversation.active && <span className="conversation-dot" aria-hidden="true" title="Active run" />}
             </button>
           ))}
           {(search.trim() ? searchResults : conversations).length === 0 && <p className="empty-sidebar">{search.trim() ? "No matching conversations." : "Your conversations will appear here."}</p>}

@@ -17,16 +17,27 @@ export async function POST(request: Request) {
   if (!body.success) {
     return Response.json({ error: { code: "INVALID_BODY", message: "skillId and bundleHash are required." } }, { status: 422 });
   }
-  const skill = await db.skill.findUnique({ where: { id: body.data.skillId }, select: { id: true, source: true, bundleHash: true } });
+  let skill;
+  try {
+    skill = await db.skill.findUnique({ where: { id: body.data.skillId }, select: { id: true, source: true, bundleHash: true } });
+  } catch (error) {
+    console.error("Skill import lookup failed", { message: error instanceof Error ? error.message : "unknown" });
+    return Response.json({ error: { code: "SKILLS_UNAVAILABLE", message: "Skills are temporarily unavailable." } }, { status: 503 });
+  }
   if (!skill) {
     return Response.json({ error: { code: "SKILL_NOT_FOUND", message: "Skill not found." } }, { status: 404 });
   }
-  if (skill.source === "IMPORTED") {
-    return Response.json({ error: { code: "SKILL_NOT_AVAILABLE", message: "Imported skills cannot be imported again." } }, { status: 422 });
+  if (skill.source !== "EXTERNAL") {
+    return Response.json({ error: { code: "SKILL_NOT_AVAILABLE", message: "Only external skills can be imported." } }, { status: 422 });
   }
   if (skill.bundleHash !== body.data.bundleHash) {
     return Response.json({ error: { code: "SKILL_CHANGED", message: "Skill source changed since inspection." } }, { status: 409 });
   }
-  await enqueueExtensionsJob(await getBoss(), { kind: "skill_import", skillId: body.data.skillId, bundleHash: body.data.bundleHash }).catch(() => undefined);
+  try {
+    await enqueueExtensionsJob(await getBoss(), { kind: "skill_import", skillId: body.data.skillId, bundleHash: body.data.bundleHash });
+  } catch (error) {
+    console.error("Skill import could not be queued", { message: error instanceof Error ? error.message : "unknown" });
+    return Response.json({ error: { code: "QUEUE_UNAVAILABLE", message: "Skill import could not be queued." } }, { status: 503 });
+  }
   return Response.json({ accepted: true }, { status: 202 });
 }
