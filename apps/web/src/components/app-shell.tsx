@@ -1,5 +1,6 @@
 import type React from "react";
 import SiteHeader from "./site-header";
+import CommandPalette from "./command-palette";
 
 export default function AppShell({
   active,
@@ -19,6 +20,7 @@ export default function AppShell({
       <main id="main" tabIndex={-1} className={className}>
         {children}
       </main>
+      <CommandPalette />
     </>
   );
 }
