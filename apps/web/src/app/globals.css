@@ -144,7 +144,7 @@ button { color: inherit; }
 .stop-button { padding: 0 10px; background: var(--surface-raised); color: var(--text-secondary); font-size: 11px; }
 .privacy-note { text-align: center; color: var(--text-faint); font-size: 10px; margin: 10px 0 0; }
 .notice { width: min(760px, calc(100% - 40px)); align-self: center; margin: 0 auto 10px; color: var(--danger); font-size: 12px; }
-button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--focus-ring) !important; outline-offset: 3px; }
 .setup-page { min-height: 100dvh; background: var(--bg); color: var(--text); }
 .setup-top { height: 72px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; padding: 0 clamp(20px, 6vw, 90px); }
 .setup-top > a:last-child { color: var(--text-secondary); text-decoration: none; font-size: 12px; }

@@ -5,6 +5,8 @@ test("chat shell links to the foundation workspaces", async ({ page }) => {
   await expect(page.getByRole("textbox", { name: "Message FUSE" })).toBeVisible();
   await expect(page.getByRole("link", { name: /Command Center/ })).toHaveAttribute("href", "/command-center");
   await expect(page.getByRole("link", { name: /Setup/ })).toHaveAttribute("href", "/setup");
+  await expect(page.getByRole("link", { name: "Models", exact: true })).toHaveAttribute("href", "/models");
+  await expect(page.getByRole("link", { name: "Settings", exact: true })).toHaveAttribute("href", "/settings");
 });
 
 test("command center renders live service readiness", async ({ page }) => {
