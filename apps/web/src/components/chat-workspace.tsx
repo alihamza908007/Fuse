@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import MarkdownMessage from "./markdown-message";
+import CommandPalette from "./command-palette";
+import ThemeControl from "./theme-control";
 
 type Conversation = { id: string; title: string; updatedAt: string; active?: boolean; _count?: { messages: number } };
 type Message = { id: string; role: "USER" | "ASSISTANT" | "SYSTEM"; content: string; createdAt: string; modelName?: string | null };
@@ -66,6 +68,10 @@ export default function ChatWorkspace() {
     void refreshConversations();
     fetch("/api/v1/status", { cache: "no-store" }).then((response) => response.ok ? response.json() : null).then((data) => setOllamaOnline(data?.ollamaReachable ?? false)).catch(() => setOllamaOnline(false));
   }, [refreshConversations]);
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("conversation");
+    if (id && id.length <= 100) void openConversation(id);
+  }, [openConversation]);
   useEffect(() => {
     fetch("/api/v1/skills", { cache: "no-store" })
       .then((response) => response.ok ? response.json() : null)
@@ -262,7 +268,9 @@ export default function ChatWorkspace() {
   const visibleMessages = messages.filter((message) => message.role !== "SYSTEM");
 
   return (
-    <main className="workspace">
+    <>
+    <a className="skip-link" href="#main">Skip to content</a>
+    <main id="main" tabIndex={-1} className="workspace">
       <aside className="sidebar">
         <div className="brand"><span className="brand-mark">F</span><span>FUSE</span></div>
         <button className="new-chat" onClick={() => void createConversation()}><span>＋</span> New conversation</button>
@@ -277,7 +285,7 @@ export default function ChatWorkspace() {
           ))}
           {(search.trim() ? searchResults : conversations).length === 0 && <p className="empty-sidebar">{search.trim() ? "No matching conversations." : "Your conversations will appear here."}</p>}
         </nav>
-        <div className="side-links"><a className="setup-link" href="/tasks"><span>▤</span> Tasks</a><a className="setup-link" href="/skills"><span>✦</span> Skills</a><a className="setup-link" href="/command-center"><span>◉</span> Command Center</a><a className="setup-link" href="/memory"><span>◈</span> Memory</a><a className="setup-link" href="/automation"><span>◌</span> Automation</a><a className="setup-link" href="/setup"><span>⚙</span> Setup</a></div>
+        <div className="side-links"><a className="setup-link" href="/tasks"><span>▤</span> Tasks</a><a className="setup-link" href="/skills"><span>✦</span> Skills</a><a className="setup-link" href="/command-center"><span>◉</span> Command Center</a><a className="setup-link" href="/memory"><span>◈</span> Memory</a><a className="setup-link" href="/automation"><span>◌</span> Automation</a><a className="setup-link" href="/models"><span aria-hidden="true">▦</span> Models</a><a className="setup-link" href="/settings"><span aria-hidden="true">⚙</span> Settings</a><a className="setup-link" href="/setup"><span>⚙</span> Setup</a></div>
       </aside>
 
       <section className="chat-panel">
@@ -290,6 +298,7 @@ export default function ChatWorkspace() {
               </button>
             )}
             <div className={`local-badge ${ollamaOnline === false ? "offline" : ""}`} role="status" aria-live="polite"><span /> {ollamaOnline === null ? "Checking local service" : ollamaOnline ? "Ollama connected" : "Ollama offline"}</div>
+            <ThemeControl compact />
           </div>
         </header>
         {taskOpen && (
@@ -375,5 +384,7 @@ export default function ChatWorkspace() {
         </form>
       </section>
     </main>
+    <CommandPalette />
+    </>
   );
 }
