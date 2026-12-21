@@ -550,3 +550,45 @@ button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 2px sol
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
+
+/* Theme switcher */
+.theme-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+}
+.theme-control.compact {
+  border-radius: 999px;
+  padding: 2px;
+}
+.theme-option {
+  min-height: 28px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  padding: 0 9px;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.theme-control.compact .theme-option {
+  min-height: 26px;
+  padding: 0 8px;
+  font-size: 10px;
+}
+.theme-option:hover {
+  color: var(--text);
+}
+.theme-option.active {
+  background: var(--surface-raised);
+  color: var(--text);
+}
+.theme-option:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
