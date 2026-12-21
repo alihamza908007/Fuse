@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { recordAuditEvent } from "@fuse/database";
-import { getProactivityQuietHours, ProactivityQuietHoursSchema, setProactivityQuietHours } from "@fuse/memory";
+import { getProactivityQuietHours, PROACTIVITY_QUIET_HOURS_KEY, ProactivityQuietHoursSchema, setProactivityQuietHours } from "@fuse/memory";
 import { isSameOriginMutation } from "../../../../../lib/local-origin";
 
 export const runtime = "nodejs";
@@ -23,6 +23,6 @@ export async function PUT(request: Request) {
     return Response.json({ error: { code: "INVALID_QUIET_HOURS", message: "Quiet hours require enabled, start and end in HH:mm." } }, { status: 422 });
   }
   const quietHours = await setProactivityQuietHours(parsed.data);
-  await recordAuditEvent({ actor: "user", action: "proactivity_quiet_hours_updated", targetType: "app_setting", targetId: "proactivity.quietHours", metadata: quietHours }).catch(() => undefined);
+  await recordAuditEvent({ actor: "user", action: "proactivity_quiet_hours_updated", targetType: "app_setting", targetId: PROACTIVITY_QUIET_HOURS_KEY, metadata: quietHours }).catch(() => undefined);
   return Response.json(quietHours);
 }

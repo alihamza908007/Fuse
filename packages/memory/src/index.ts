@@ -15,6 +15,7 @@ export type { DreamRollbackItem, DreamRollbackManifest, DreamRollbackOutcome, Dr
 export {
   DEFAULT_MEMORY_DREAM_SCHEDULE,
   MEMORY_DREAM_SCHEDULE_KEY,
+  PROACTIVITY_QUIET_HOURS_KEY,
   MemoryDreamScheduleSchema,
   getMemoryDreamSchedule,
   getProactivityQuietHours,

@@ -2,6 +2,7 @@ import * as z from "zod";
 import { db } from "@fuse/database";
 
 export const MEMORY_DREAM_SCHEDULE_KEY = "memory.dream.schedule";
+export const PROACTIVITY_QUIET_HOURS_KEY = "proactivity.quietHours";
 
 export const MemoryDreamScheduleSchema = z.object({
   enabled: z.boolean().default(false),
@@ -45,7 +46,7 @@ export type ProactivityQuietHours = z.infer<typeof ProactivityQuietHoursSchema>;
 export const DEFAULT_PROACTIVITY_QUIET_HOURS: ProactivityQuietHours = { enabled: false, start: "00:00", end: "00:00" };
 
 export async function getProactivityQuietHours(): Promise<ProactivityQuietHours> {
-  const setting = await db.appSetting.findUnique({ where: { key: "proactivity.quietHours" }, select: { value: true } });
+  const setting = await db.appSetting.findUnique({ where: { key: PROACTIVITY_QUIET_HOURS_KEY }, select: { value: true } });
   if (!setting) return DEFAULT_PROACTIVITY_QUIET_HOURS;
   const parsed = ProactivityQuietHoursSchema.safeParse(setting.value);
   return parsed.success ? parsed.data : DEFAULT_PROACTIVITY_QUIET_HOURS;
@@ -54,9 +55,9 @@ export async function getProactivityQuietHours(): Promise<ProactivityQuietHours>
 export async function setProactivityQuietHours(input: unknown): Promise<ProactivityQuietHours> {
   const quietHours = ProactivityQuietHoursSchema.parse(input);
   await db.appSetting.upsert({
-    where: { key: "proactivity.quietHours" },
+    where: { key: PROACTIVITY_QUIET_HOURS_KEY },
     update: { value: quietHours as never },
-    create: { key: "proactivity.quietHours", value: quietHours as never }
+    create: { key: PROACTIVITY_QUIET_HOURS_KEY, value: quietHours as never }
   });
   return quietHours;
 }
