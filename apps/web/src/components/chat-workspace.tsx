@@ -31,6 +31,8 @@ export default function ChatWorkspace() {
   const [enabledSkills, setEnabledSkills] = useState<ChatSkill[]>([]);
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
   const [matchedSkills, setMatchedSkills] = useState<Array<{ slug: string; name: string }>>([]);
+  const [chatsOpen, setChatsOpen] = useState(false);
+  const chatsToggleRef = useRef<HTMLButtonElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const refreshConversations = useCallback(async () => {
@@ -103,6 +105,17 @@ export default function ChatWorkspace() {
     return () => { clearTimeout(timer); controller.abort(); };
   }, [search]);
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, streamText, busy]);
+  useEffect(() => {
+    if (!chatsOpen) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      setChatsOpen(false);
+      chatsToggleRef.current?.focus();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [chatsOpen]);
 
   useEffect(() => {
     if (!runId) return;
@@ -160,6 +173,8 @@ export default function ChatWorkspace() {
     if (!response.ok) { setNotice("Could not create a conversation."); return; }
     const conversation = await response.json() as Conversation;
     await refreshConversations();
+    setChatsOpen(false);
+    setSearch("");
     setConversationId(conversation.id);
     setMessages([]);
     setNotice("");
@@ -274,6 +289,7 @@ export default function ChatWorkspace() {
   }
 
   const visibleMessages = messages.filter((message) => message.role !== "SYSTEM");
+  const listedConversations = search.trim() ? searchResults : conversations;
 
   return (
     <>
@@ -282,17 +298,38 @@ export default function ChatWorkspace() {
       <aside className="sidebar">
         <div className="brand"><span className="brand-mark">F</span><span>FUSE</span></div>
         <button className="new-chat" onClick={() => void createConversation()}><span>＋</span> New conversation</button>
-        <p className="sidebar-label">RECENT</p>
-        <input className="conversation-search" aria-label="Search conversations" placeholder="Search conversations…" value={search} onChange={(event) => setSearch(event.target.value)} />
-        <nav className="conversation-list" aria-label="Conversations">
-          {(search.trim() ? searchResults : conversations).map((conversation) => (
-            <button key={conversation.id} className={`conversation-link ${conversation.id === conversationId ? "selected" : ""}`} aria-label={conversation.active ? `${conversation.title} — active run` : conversation.title} onClick={() => void openConversation(conversation.id)}>
-              <span className="conversation-icon">◌</span><span className="conversation-title">{conversation.title}</span>
-              {conversation.active && <span className="conversation-dot" aria-hidden="true" title="Active run" />}
-            </button>
-          ))}
-          {(search.trim() ? searchResults : conversations).length === 0 && <p className="empty-sidebar">{search.trim() ? "No matching conversations." : "Your conversations will appear here."}</p>}
-        </nav>
+        <div className={`sidebar-chats ${chatsOpen ? "open" : ""}`}>
+          <button
+            type="button"
+            ref={chatsToggleRef}
+            className="sidebar-chats-toggle"
+            aria-expanded={chatsOpen}
+            aria-controls="chat-history-panel"
+            aria-label={`Recent chats (${conversations.length})`}
+            onClick={() => setChatsOpen((open) => !open)}
+          >
+            <span className="conversation-icon" aria-hidden="true">◌</span>
+            <span className="sidebar-chats-toggle-text">Recent chats ({conversations.length})</span>
+            <span className="sidebar-chats-chevron" aria-hidden="true">{chatsOpen ? "▾" : "▸"}</span>
+          </button>
+          <div id="chat-history-panel" className="chat-history-panel" hidden={!chatsOpen}>
+            <input className="conversation-search" aria-label="Search conversations" placeholder="Search conversations…" value={search} onChange={(event) => setSearch(event.target.value)} />
+            <nav className="conversation-list" aria-label="Conversations">
+              {listedConversations.map((conversation) => (
+                <button
+                  key={conversation.id}
+                  className={`conversation-link ${conversation.id === conversationId ? "selected" : ""}`}
+                  aria-label={conversation.active ? `${conversation.title} — active run` : conversation.title}
+                  onClick={() => { setChatsOpen(false); setSearch(""); void openConversation(conversation.id); }}
+                >
+                  <span className="conversation-icon">◌</span><span className="conversation-title">{conversation.title}</span>
+                  {conversation.active && <span className="conversation-dot" aria-hidden="true" title="Active run" />}
+                </button>
+              ))}
+              {listedConversations.length === 0 && <p className="empty-sidebar">{search.trim() ? "No matching conversations." : "Your conversations will appear here."}</p>}
+            </nav>
+          </div>
+        </div>
         <div className="side-links"><a className="setup-link" href="/tasks"><span>▤</span> Tasks</a><a className="setup-link" href="/skills"><span>✦</span> Skills</a><a className="setup-link" href="/command-center"><span>◉</span> Command Center</a><a className="setup-link" href="/memory"><span>◈</span> Memory</a><a className="setup-link" href="/automation"><span>◌</span> Automation</a><a className="setup-link" href="/models"><span aria-hidden="true">▦</span> Models</a><a className="setup-link" href="/settings"><span aria-hidden="true">⚙</span> Settings</a><a className="setup-link" href="/setup"><span>⚙</span> Setup</a></div>
       </aside>
 
