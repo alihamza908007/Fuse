@@ -55,10 +55,18 @@ export default function ChatWorkspace() {
         setNotice("This conversation is temporarily unavailable. Try again once the local database is running.");
         return;
       }
-      const data = await response.json();
+      const data = await response.json() as { messages: Message[]; active?: boolean; runs?: Array<{ id: string }> };
       setConversationId(id);
       setMessages(data.messages);
       setNotice("");
+      const latestRunId = data.runs?.[0]?.id;
+      if (data.active && typeof latestRunId === "string") {
+        setBusy(true);
+        setStreamText("");
+        setActivity("");
+        setMatchedSkills([]);
+        setRunId(latestRunId);
+      }
     } catch {
       setNotice("This conversation is temporarily unavailable. Try again once the local database is running.");
     }

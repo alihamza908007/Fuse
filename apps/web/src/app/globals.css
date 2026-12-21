@@ -95,10 +95,10 @@ button { color: inherit; }
 .conversation-search::placeholder { color: var(--text-faint); }
 .conversation-search:focus { border-color: var(--accent-border); }
 .conversation-list { display: grid; gap: 3px; }
-.conversation-link { min-height: 40px; display: flex; align-items: center; gap: 10px; border: 0; background: transparent; padding: 0 11px; border-radius: 8px; color: var(--text-secondary); text-align: left; cursor: pointer; font-size: 13px; }
+.conversation-link { width: 100%; min-width: 0; min-height: 40px; display: flex; align-items: center; gap: 10px; border: 0; background: transparent; padding: 0 11px; border-radius: 8px; color: var(--text-secondary); text-align: left; cursor: pointer; font-size: 13px; }
 .conversation-link.selected { background: var(--surface-hover); color: var(--text); }
 .conversation-icon { font-size: 16px; color: var(--text-muted); }
-.conversation-title { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.conversation-title { flex: 1; min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .conversation-dot { margin-left: auto; width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: var(--success); box-shadow: 0 0 9px color-mix(in srgb, var(--success) 40%, transparent); }
 .empty-sidebar { padding: 0 11px; font-size: 12px; line-height: 1.55; color: var(--text-faint); }
 .setup-link { margin-top: auto; border-top: 1px solid var(--border); padding: 17px 11px 2px; display: flex; gap: 10px; color: var(--text-secondary); text-decoration: none; font-size: 13px; }
