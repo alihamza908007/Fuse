@@ -1,6 +1,6 @@
 "use client";
 
-import SiteHeader from "./site-header";
+import AppShell from "./app-shell";
 
 import { useEffect, useState } from "react";
 
@@ -46,8 +46,7 @@ export default function CommandCenter() {
     ["Database", status.databaseReady], ["Ollama", status.ollamaReachable], ["Worker", status.workerOnline],
     ["Memory directory", status.memoryReady], ["Workspace", status.workspaceReady]
   ] as const : [];
-  return <main className="command-page">
-    <SiteHeader active="/command-center" />
+  return <AppShell active="/command-center" className="command-page">
     <section className="command-content"><p className="setup-eyebrow">SYSTEM OVERVIEW</p><h1>Command Center</h1><p className="command-intro">Live local service status and recent FUSE activity.</p>
       {error && <p className="setup-alert" role="alert">{error}</p>}
       {!status && !error && <p className="setup-status" role="status">Loading system status…</p>}
@@ -56,5 +55,5 @@ export default function CommandCenter() {
       {automation && <section className="setup-card command-audit"><div className="setup-card-heading"><div><p className="setup-eyebrow">AUTOMATION</p><h2>Proactivity</h2></div><a href="/automation">Open Automation Center</a></div><div className="audit-row"><span>{automation.schedules} schedules</span><span>{automation.activeReminders} active reminders</span><span>{automation.unreadNotifications} unread notifications</span></div></section>}
       <section className="setup-card command-audit"><div className="setup-card-heading"><div><p className="setup-eyebrow">AUDIT</p><h2>Recent activity</h2></div><button className="subtle-button" onClick={() => void refresh()}>Refresh</button></div>{status.recentAudit.length ? status.recentAudit.map((event) => <div className="audit-row" key={event.id}><span>{event.action.replaceAll("_", " ")}</span><span>{event.targetType}</span><time>{new Date(event.createdAt).toLocaleString()}</time></div>) : <p className="setup-empty">No audit events yet.</p>}</section></>}
     </section>
-  </main>;
+  </AppShell>;
 }

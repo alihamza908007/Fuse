@@ -1,6 +1,6 @@
 "use client";
 
-import SiteHeader from "./site-header";
+import AppShell from "./app-shell";
 
 import { useCallback, useEffect, useState } from "react";
 
@@ -175,8 +175,7 @@ export default function TaskCenter() {
   const visible = tasks.filter((task) => filter === "ALL" || task.status === filter);
 
   return (
-    <main className="task-page">
-      <SiteHeader active="/tasks" />
+    <AppShell active="/tasks" className="task-page">
 
       <section className="task-content">
         <div className="memory-heading">
@@ -364,6 +363,6 @@ export default function TaskCenter() {
           </p>
         </section>
       </section>
-    </main>
+    </AppShell>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import SiteHeader from "./site-header";
+import AppShell from "./app-shell";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -218,8 +218,7 @@ export default function SkillsExplorer() {
   };
 
   return (
-    <main className="skills-page">
-      <SiteHeader active="/skills" />
+    <AppShell active="/skills" className="skills-page">
 
       <section className="skills-content">
         <div className="skills-heading">
@@ -413,6 +412,6 @@ export default function SkillsExplorer() {
           </section>
         </div>
       </section>
-    </main>
+    </AppShell>
   );
 }

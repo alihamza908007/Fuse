@@ -1,6 +1,6 @@
 "use client";
 
-import SiteHeader from "./site-header";
+import AppShell from "./app-shell";
 
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
@@ -191,8 +191,7 @@ export default function MemoryWorkspace() {
   }
 
   return (
-    <main className="memory-page">
-      <SiteHeader active="/memory" />
+    <AppShell active="/memory" className="memory-page">
       <div className="memory-heading"><div><p className="setup-eyebrow">CANONICAL MARKDOWN · LOCAL INDEX</p><h1>Memory</h1><p>Files remain readable on disk. Search results include the source file and line range.</p></div><div className="memory-actions"><button className="subtle-button" onClick={() => void startDream()} disabled={busy}>Dream over last 7 days</button><button className="primary-button" onClick={() => void reindex()} disabled={busy}>Reindex memory</button></div></div>
       {(error || notice) && <div className={error ? "memory-alert" : "memory-notice"} role={error ? "alert" : "status"}>{error || notice}</div>}
       <div className="memory-grid">
@@ -204,6 +203,6 @@ export default function MemoryWorkspace() {
         <section className="memory-panel"><div className="memory-panel-title"><h2>Search memory</h2></div><form className="memory-search-form" onSubmit={searchMemory}><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search indexed Markdown…" aria-label="Search indexed memory"/><button className="subtle-button" type="submit" disabled={busy || !query.trim()}>Search</button></form><div className="citation-list">{results.map((item, index) => <article key={`${item.path}:${item.startLine}:${index}`}><button onClick={() => void loadFile(item.path)}>{item.path} · lines {item.startLine}–{item.endLine}</button><p>{item.content}</p></article>)}{!results.length && <p className="memory-empty">Search returns citations after an embedding model is assigned and the index is built.</p>}</div></section>
         <section className="memory-panel"><div className="memory-panel-title"><h2>Pending proposals</h2><span>{proposals.length}</span></div>{proposals.map((proposal) => <article className="proposal-row" key={proposal.id}><strong>{proposal.operation} · {proposal.targetPath}</strong><p>{proposal.rationale}</p><small>{Math.round(proposal.confidence * 100)}% confidence</small><div><button onClick={() => void reviewProposal(proposal.id, "approve")}>Approve</button><button onClick={() => void reviewProposal(proposal.id, "reject")}>Reject</button></div></article>)}{!proposals.length && <p className="memory-empty">There are no pending memory proposals.</p>}<div className="conflict-list"><h3>Open conflicts · {conflicts.length}</h3>{conflicts.map((conflict) => <article key={conflict.id}><strong>{conflict.topic}</strong><p>{conflict.paths.join(", ")}</p><input aria-label={`Resolution for ${conflict.topic}`} value={resolutions[conflict.id] ?? ""} onChange={(event) => setResolutions((current) => ({ ...current, [conflict.id]: event.target.value }))} placeholder="Record how this conflict was resolved"/><button onClick={() => void resolveConflict(conflict.id)} disabled={!resolutions[conflict.id]?.trim()}>Resolve</button></article>)}</div>{!conflicts.length && <p className="memory-empty">No unresolved conflicts.</p>}</section>
       </div>
-    </main>
+    </AppShell>
   );
 }

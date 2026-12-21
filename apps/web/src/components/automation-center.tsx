@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import SiteHeader from "./site-header";
+import AppShell from "./app-shell";
 
 type ScheduleRow = { id: string; name: string; cron: string; enabled: boolean };
 type ReminderRow = { id: string; kind: string; title: string; message: string | null; status: string };
@@ -101,8 +101,7 @@ export default function AutomationCenter() {
   const enabledSchedules = schedules.filter((row) => row.enabled).length;
 
   return (
-    <main className="command-page automation-page">
-      <SiteHeader active="/automation" />
+    <AppShell active="/automation" className="command-page automation-page">
       <section className="command-content automation-content">
         <div className="automation-heading">
           <div>
@@ -302,6 +301,6 @@ export default function AutomationCenter() {
           </section>
         </div>
       </section>
-    </main>
+    </AppShell>
   );
 }

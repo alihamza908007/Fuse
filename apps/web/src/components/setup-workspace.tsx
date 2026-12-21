@@ -1,6 +1,6 @@
 "use client";
 
-import SiteHeader from "./site-header";
+import AppShell from "./app-shell";
 
 import { useCallback, useEffect, useState } from "react";
 
@@ -78,8 +78,7 @@ export default function SetupWorkspace() {
   ] as const : [];
 
   return (
-    <main className="setup-page">
-      <SiteHeader active="/setup" />
+    <AppShell active="/setup" className="setup-page">
       <section className="setup-content">
         <p className="setup-eyebrow">LOCAL SYSTEM CONFIGURATION</p>
         <h1>Make FUSE yours.</h1>
@@ -105,6 +104,6 @@ export default function SetupWorkspace() {
           <button className="primary-button" onClick={() => void saveRoles()} disabled={saving || !status.ollamaReachable || !roles.some((role) => role.modelName)}>{saving ? "Saving…" : "Save model roles"}</button>
         </section>}
       </section>
-    </main>
+    </AppShell>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import SiteHeader from "./site-header";
+import AppShell from "./app-shell";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -398,8 +398,7 @@ export default function McpManager() {
   };
 
   return (
-    <main className="mcp-page">
-      <SiteHeader active="/mcp" />
+    <AppShell active="/mcp" className="mcp-page">
       <section className="mcp-content">
         <div className="mcp-heading">
           <div>
@@ -702,6 +701,6 @@ export default function McpManager() {
           })}
         </div>
       </section>
-    </main>
+    </AppShell>
   );
 }
