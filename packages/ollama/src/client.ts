@@ -1,11 +1,13 @@
 import { type ModelInfo } from "@fuse/contracts";
 import {
+  parseOllamaPsResponse,
   parseOllamaTagsResponse,
   parseOllamaVersion,
   toModelInfo,
   toOllamaShowModel,
   type OllamaShowModel,
-  type OllamaTag
+  type OllamaTag,
+  type RunningModel
 } from "./mapping";
 
 export const DEFAULT_OLLAMA_TIMEOUT_MS = 5000;
@@ -132,6 +134,11 @@ export class OllamaClient {
       }
     );
     return models;
+  }
+
+  async listRunning(): Promise<RunningModel[]> {
+    const psResponse = await this.fetchJson<unknown>("/api/ps");
+    return parseOllamaPsResponse(psResponse);
   }
 
   async inspectModel(name: string): Promise<InspectModelResult> {

@@ -14,11 +14,14 @@ export {
   OllamaShowSchema,
   OllamaTagsResponseSchema,
   OllamaVersionSchema,
+  OllamaPsResponseSchema,
+  OllamaRunningModelSchema,
   parseModelInfo,
+  parseOllamaPsResponse,
   parseOllamaTagsResponse,
   parseOllamaVersion,
   toModelInfo,
   toOllamaShowModel
 } from "./mapping";
-export type { OllamaShowModel, OllamaTag } from "./mapping";
+export type { OllamaShowModel, OllamaTag, RunningModel } from "./mapping";
 export type { ModelInfo } from "@fuse/contracts";

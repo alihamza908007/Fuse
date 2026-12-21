@@ -35,6 +35,34 @@ export const OllamaTagsResponseSchema = z.object({
   models: z.array(OllamaTagSchema)
 });
 
+export const OllamaRunningModelSchema = z.object({
+  name: z.string().min(1),
+  size: z.number().int().nonnegative(),
+  size_vram: z.number().int().nonnegative().optional().default(0),
+  digest: z.string().optional().nullable(),
+  expires_at: z.union([z.string().min(1), z.number().finite().nonnegative()]).optional().nullable(),
+  details: z
+    .object({
+      parameter_size: z.string().nullable().optional(),
+      quantization_level: z.string().nullable().optional()
+    })
+    .optional()
+});
+
+export const OllamaPsResponseSchema = z.object({
+  models: z.array(OllamaRunningModelSchema)
+});
+
+export interface RunningModel {
+  name: string;
+  sizeBytes: number;
+  sizeVramBytes: number;
+  digest: string | null;
+  expiresAt: string | null;
+  parameterSize: string | null;
+  quantization: string | null;
+}
+
 export interface OllamaTag {
   name: string;
   sizeBytes: number;
@@ -89,6 +117,73 @@ function normalizeOptionalString(value: string | null | undefined): string | nul
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
+}
+
+const STRICT_TIMESTAMP_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/;
+
+function normalizeStrictTimestamp(value: string | number): string {
+  if (typeof value === "number") {
+    return normalizeTimestamp(value);
+  }
+  const match = value.match(STRICT_TIMESTAMP_PATTERN);
+  if (!match) {
+    throw new Error(INVALID_RESPONSE_MESSAGE);
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  const fraction = match[7] ?? "";
+  const zone = match[8] ?? "";
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) {
+    throw new Error(INVALID_RESPONSE_MESSAGE);
+  }
+  const calendar = new Date(Date.UTC(year, month - 1, day));
+  if (calendar.getUTCFullYear() !== year || calendar.getUTCMonth() !== month - 1 || calendar.getUTCDate() !== day) {
+    throw new Error(INVALID_RESPONSE_MESSAGE);
+  }
+  let offsetMinutes = 0;
+  if (zone !== "Z") {
+    const sign = zone.startsWith("-") ? -1 : 1;
+    const offsetHours = Number(zone.slice(1, 3));
+    const offsetMins = Number(zone.slice(4, 6));
+    if (offsetHours > 23 || offsetMins > 59) {
+      throw new Error(INVALID_RESPONSE_MESSAGE);
+    }
+    offsetMinutes = sign * (offsetHours * 60 + offsetMins);
+  }
+  const milliseconds = Number(fraction.padEnd(3, "0").slice(0, 3));
+  const timestamp = Date.UTC(year, month - 1, day, hour, minute, second, milliseconds) - offsetMinutes * 60_000;
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) {
+    throw new Error(INVALID_RESPONSE_MESSAGE);
+  }
+  return date.toISOString();
+}
+
+export function parseOllamaPsResponse(input: unknown): RunningModel[] {
+  try {
+    const response = OllamaPsResponseSchema.safeParse(input);
+    if (!response.success) {
+      throw new Error(INVALID_RESPONSE_MESSAGE);
+    }
+    return response.data.models.map((model) => ({
+      name: model.name,
+      sizeBytes: model.size,
+      sizeVramBytes: model.size_vram,
+      digest: normalizeOptionalString(model.digest),
+      expiresAt:
+        model.expires_at === null || model.expires_at === undefined
+          ? null
+          : normalizeStrictTimestamp(model.expires_at),
+      parameterSize: normalizeOptionalString(model.details?.parameter_size),
+      quantization: normalizeOptionalString(model.details?.quantization_level)
+    }));
+  } catch {
+    throw new Error(INVALID_RESPONSE_MESSAGE);
+  }
 }
 
 export function parseOllamaTagsResponse(input: unknown): OllamaTag[] {

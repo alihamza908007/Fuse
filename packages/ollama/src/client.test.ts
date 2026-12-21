@@ -93,6 +93,70 @@ describe("OllamaClient", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it("lists running models from /api/ps and maps details", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      models: [{
+        name: "gpt-oss:20b",
+        model: "gpt-oss:20b",
+        size: 12000000000,
+        size_vram: 9000000000,
+        digest: "abc",
+        expires_at: "2026-12-21T12:00:00Z",
+        details: { parameter_size: "20.9B", quantization_level: "MXFP4" }
+      }]
+    }), { status: 200 }));
+    const client = new OllamaClient({ baseUrl: "http://127.0.0.1:11434", fetchImpl });
+    const running = await client.listRunning();
+    expect(running).toEqual([{
+      name: "gpt-oss:20b",
+      sizeBytes: 12000000000,
+      sizeVramBytes: 9000000000,
+      digest: "abc",
+      expiresAt: "2026-12-21T12:00:00.000Z",
+      parameterSize: "20.9B",
+      quantization: "MXFP4"
+    }]);
+    expect(String(fetchImpl.mock.calls[0]?.[0])).toContain("/api/ps");
+  });
+
+  it("rejects malformed /api/ps payloads", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }));
+    const client = new OllamaClient({ baseUrl: "http://127.0.0.1:11434", fetchImpl });
+    await expect(client.listRunning()).rejects.toThrow(/invalid response/i);
+  });
+
+  it.each([
+    ["negative size", { models: [{ name: "x", size: -1 }] }],
+    ["malformed date string", { models: [{ name: "x", size: 1, expires_at: "not-a-date" }] }],
+    ["unparseable ISO date", { models: [{ name: "x", size: 1, expires_at: "2026-99-99T99:99:99Z" }] }],
+    ["calendar overflow date", { models: [{ name: "x", size: 1, expires_at: "2026-02-31T00:00:00Z" }] }]
+  ])("rejects /api/ps payload with %s", async (_name, payload) => {
+    const fetchImpl = vi.fn().mockResolvedValue(new Response(JSON.stringify(payload), { status: 200 }));
+    const client = new OllamaClient({ baseUrl: "http://127.0.0.1:11434", fetchImpl });
+    await expect(client.listRunning()).rejects.toThrow(/invalid response/i);
+  });
+
+  it("maps missing /api/ps fields to null and numeric expiry to ISO", async () => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({
+      models: [
+        { name: "minimal:latest", size: 1 },
+        { name: "numeric:latest", size: 2, expires_at: 1700000000 }
+      ]
+    }), { status: 200 }));
+    const client = new OllamaClient({ baseUrl: "http://127.0.0.1:11434", fetchImpl });
+    const running = await client.listRunning();
+    expect(running[0]).toEqual({
+      name: "minimal:latest",
+      sizeBytes: 1,
+      sizeVramBytes: 0,
+      digest: null,
+      expiresAt: null,
+      parameterSize: null,
+      quantization: null
+    });
+    expect(running[1]?.expiresAt).toBe(new Date(1700000000 * 1000).toISOString());
+  });
+
   it("aborts an active stream when the caller cancels after headers arrive", async () => {
     const controller = new AbortController();
     const fetchImpl = vi.fn(async (_input: string, init?: { signal?: AbortSignal }) => {
