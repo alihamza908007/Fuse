@@ -1,9 +1,12 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
 import { loadEnv } from "../../packages/config/src";
 import { db } from "../../packages/database/src";
 import { MEMORY_DREAM_SCHEDULE_KEY, PROACTIVITY_QUIET_HOURS_KEY } from "../../packages/memory/src";
 import { GET, PATCH } from "../../apps/web/src/app/api/v1/settings/route";
-import { GET as getRootsRoute } from "../../apps/web/src/app/api/v1/settings/roots/route";
+import { GET as getRootsRoute, POST as postRootsRoute } from "../../apps/web/src/app/api/v1/settings/roots/route";
 import { sanitizeOllamaEndpoint } from "../../apps/web/src/lib/settings";
 
 const ORIGIN = "http://127.0.0.1:3210";
@@ -15,6 +18,14 @@ const createdAuditIds: string[] = [];
 function patch(body: unknown, origin = ORIGIN): Request {
   return new Request(`${ORIGIN}/api/v1/settings`, {
     method: "PATCH",
+    headers: { host: "127.0.0.1:3210", origin, "content-type": "application/json" },
+    body: JSON.stringify(body)
+  });
+}
+
+function postRoot(body: unknown, origin = ORIGIN): Request {
+  return new Request(`${ORIGIN}/api/v1/settings/roots`, {
+    method: "POST",
     headers: { host: "127.0.0.1:3210", origin, "content-type": "application/json" },
     body: JSON.stringify(body)
   });
@@ -99,6 +110,47 @@ describe("settings API integration", () => {
       updatedAt: root.updatedAt.toISOString()
     });
     expect(roots.every((item: Record<string, unknown>) => !("exists" in item))).toBe(true);
+  });
+
+  it("POST roots creates a canonical approved root with an audit event and rejects duplicates", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "fuse-settings-root-"));
+    try {
+      const canonical = await fs.realpath(dir);
+      const response = await postRootsRoute(postRoot({ path: dir, label: `${TEST_ROOT_LABEL} Created`, mode: "READ_ONLY" }));
+      expect(response.status).toBe(201);
+      const body = await response.json();
+      expect(body).toMatchObject({ path: canonical, label: `${TEST_ROOT_LABEL} Created`, mode: "READ_ONLY" });
+
+      const row = await db.approvedRoot.findUnique({ where: { path: canonical } });
+      expect(row?.id).toBe(body.id);
+      const audits = await db.auditEvent.findMany({
+        where: { targetType: "approved_root", targetId: body.id }
+      });
+      for (const audit of audits) createdAuditIds.push(audit.id);
+      expect(audits).toHaveLength(1);
+      expect(audits[0]).toMatchObject({
+        actor: "user",
+        action: "approved_root_created",
+        metadata: { path: canonical, label: `${TEST_ROOT_LABEL} Created`, mode: "READ_ONLY" }
+      });
+
+      const duplicate = await postRootsRoute(postRoot({ path: dir, label: `${TEST_ROOT_LABEL} Duplicate`, mode: "READ_WRITE" }));
+      expect(duplicate.status).toBe(409);
+      expect(await duplicate.json()).toMatchObject({ error: { code: "ROOT_EXISTS" } });
+      expect(await db.auditEvent.count({ where: { targetType: "approved_root", targetId: body.id } })).toBe(1);
+
+      const rootsResponse = await getRootsRoute();
+      const roots = await rootsResponse.json();
+      expect(roots).toContainEqual({
+        id: body.id,
+        path: canonical,
+        label: body.label,
+        mode: body.mode,
+        updatedAt: body.updatedAt
+      });
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("PATCH persists quiet hours and dream schedule with both audit events atomically", async () => {

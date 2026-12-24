@@ -15,6 +15,7 @@
     "typecheck": "next typegen && tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@fuse/backup": "workspace:*",
     "@fuse/config": "workspace:*",
     "@fuse/contracts": "workspace:*",
     "@fuse/database": "workspace:*",

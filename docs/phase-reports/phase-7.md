@@ -105,8 +105,8 @@ Local Postgres (Docker `infra/compose.yaml`), Ollama, `pnpm dev` web and worker 
 
 ## Deviations and deferred items
 
-- `POST /api/v1/settings/roots` (arbitrary approved-root creation) deferred to Phase 8 with its own security design; Settings lists roots read-only from DB metadata and links to Setup.
-- Backup/restore endpoints and UI deferred to Phase 8.
+- `POST /api/v1/settings/roots` (arbitrary approved-root creation) deferred to Phase 8 with its own security design; Settings lists roots read-only from DB metadata and links to Setup. Completed in Phase 8 (see `docs/phase-reports/phase-8.md`).
+- Backup/restore endpoints and UI deferred to Phase 8. Completed in Phase 8 (see `docs/phase-reports/phase-8.md`).
 - Full icon-rail shell for chat deferred; chat keeps its sidebar.
 - Phosphor icons and web-font loading deferred (offline-first, no new dependency); existing glyph/symbol approach retained.
 - Native macOS notifications and new proactivity features remain out of scope; env values are read-only in Settings.

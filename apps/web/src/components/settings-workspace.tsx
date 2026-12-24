@@ -8,6 +8,26 @@ import { EmptyState, ErrorNotice, LoadingBlock } from "./ui-states";
 type QuietHours = { enabled: boolean; start: string; end: string };
 type DreamSchedule = { enabled: boolean; intervalHours: number; lookbackDays: number; batchLimit: number };
 type SettingsRoot = { id: string; path: string; label: string; mode: string; updatedAt: string };
+type BackupSummary = {
+  id: string;
+  createdAt: string;
+  includeWorkspace: boolean;
+  fileCount: number;
+  totalBytes: number;
+  latestMigration: string | null;
+  migrationCount: number;
+  backupDir: string;
+};
+type RestoreResult = {
+  ok: true;
+  backupId: string;
+  restoredMemory: boolean;
+  restoredWorkspace: boolean;
+  restoredDatabase: boolean;
+  switchedDatabase: boolean;
+  restartRequired: boolean;
+  preRestorePaths: { memory: string | null; workspace: string | null };
+};
 type LatestScheduledRun = {
   id: string;
   status: string;
@@ -75,6 +95,29 @@ export default function SettingsWorkspace() {
   const [dreamNotice, setDreamNotice] = useState("");
   const [dreamError, setDreamError] = useState("");
 
+  const [rootForm, setRootForm] = useState({ path: "", label: "", mode: "READ_ONLY" });
+  const [rootSaving, setRootSaving] = useState(false);
+  const [rootNotice, setRootNotice] = useState("");
+  const [rootError, setRootError] = useState("");
+
+  const [backups, setBackups] = useState<BackupSummary[]>([]);
+  const [backupsLoading, setBackupsLoading] = useState(true);
+  const [backupsLoadError, setBackupsLoadError] = useState("");
+  const [backupForm, setBackupForm] = useState({ includeWorkspace: false });
+  const [backupSaving, setBackupSaving] = useState(false);
+  const [backupNotice, setBackupNotice] = useState("");
+  const [backupError, setBackupError] = useState("");
+  const [restoreForm, setRestoreForm] = useState({
+    backupId: "",
+    restoreWorkspace: false,
+    restoreDatabase: false,
+    switchConnection: false,
+    confirmation: ""
+  });
+  const [restoreSaving, setRestoreSaving] = useState(false);
+  const [restoreNotice, setRestoreNotice] = useState("");
+  const [restoreError, setRestoreError] = useState("");
+
   const applySettings = useCallback((next: Settings, forms: { quiet?: boolean; dream?: boolean } = { quiet: true, dream: true }) => {
     setSettings(next);
     if (forms.quiet) setQuietForm(next.quietHours);
@@ -96,9 +139,25 @@ export default function SettingsWorkspace() {
     }
   }, [applySettings]);
 
+  const loadBackups = useCallback(async () => {
+    setBackupsLoading(true);
+    setBackupsLoadError("");
+    try {
+      const response = await fetch("/api/v1/settings/backups", { cache: "no-store" });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(errorMessage(body, "Could not load backups."));
+      setBackups(Array.isArray(body) ? (body as BackupSummary[]) : []);
+    } catch (cause) {
+      setBackupsLoadError(cause instanceof Error ? cause.message : "Could not load backups.");
+    } finally {
+      setBackupsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     void load();
-  }, [load]);
+    void loadBackups();
+  }, [load, loadBackups]);
 
   async function saveQuietHours(event: FormEvent) {
     event.preventDefault();
@@ -178,6 +237,105 @@ export default function SettingsWorkspace() {
     }
   }
 
+  async function addApprovedRoot(event: FormEvent) {
+    event.preventDefault();
+    setRootNotice("");
+    setRootError("");
+    const pathValue = rootForm.path.trim();
+    const labelValue = rootForm.label.trim();
+    if (!pathValue || !labelValue) {
+      setRootError("Provide a directory path and a label.");
+      return;
+    }
+    setRootSaving(true);
+    try {
+      const response = await fetch("/api/v1/settings/roots", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: pathValue, label: labelValue, mode: rootForm.mode })
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(errorMessage(body, "Could not add the approved root."));
+      setRootForm({ path: "", label: "", mode: "READ_ONLY" });
+      setRootNotice("Approved root added.");
+      await load();
+    } catch (cause) {
+      setRootError(cause instanceof Error ? cause.message : "Could not add the approved root.");
+    } finally {
+      setRootSaving(false);
+    }
+  }
+
+  const selectedBackupId = restoreForm.backupId || backups[0]?.id || "";
+  const selectedBackup = backups.find((backup) => backup.id === selectedBackupId) ?? null;
+
+  async function createBackup(event: FormEvent) {
+    event.preventDefault();
+    setBackupNotice("");
+    setBackupError("");
+    setBackupSaving(true);
+    try {
+      const response = await fetch("/api/v1/settings/backup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ includeWorkspace: backupForm.includeWorkspace })
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(errorMessage(body, "Could not create a backup."));
+      setBackupNotice("Backup created.");
+      await Promise.all([load(), loadBackups()]);
+    } catch (cause) {
+      setBackupError(cause instanceof Error ? cause.message : "Could not create a backup.");
+    } finally {
+      setBackupSaving(false);
+    }
+  }
+
+  async function restoreBackup(event: FormEvent) {
+    event.preventDefault();
+    setRestoreNotice("");
+    setRestoreError("");
+    if (!selectedBackupId) {
+      setRestoreError("Select a backup to restore.");
+      return;
+    }
+    if (restoreForm.confirmation !== "RESTORE") {
+      setRestoreError("Type RESTORE to confirm the restore.");
+      return;
+    }
+    const restoreWorkspace = restoreForm.restoreWorkspace && Boolean(selectedBackup?.includeWorkspace);
+    const restoreDatabase = restoreForm.restoreDatabase;
+    const switchConnection = restoreDatabase && restoreForm.switchConnection;
+    setRestoreSaving(true);
+    try {
+      const response = await fetch("/api/v1/settings/restore", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          backupId: selectedBackupId,
+          confirmation: "RESTORE",
+          restoreWorkspace,
+          restoreDatabase,
+          switchConnection
+        })
+      });
+      const body = (await response.json().catch(() => null)) as RestoreResult | { error?: { message?: string } } | null;
+      if (!response.ok) throw new Error(errorMessage(body, "Could not restore the backup."));
+      const result = body as RestoreResult;
+      setRestoreNotice(
+        result.restartRequired
+          ? "Restore completed. Restart Fuse to use the restored database connection."
+          : "Restore completed."
+      );
+      setRestoreForm((current) => ({ ...current, confirmation: "" }));
+      await Promise.all([load(), loadBackups()]);
+    } catch (cause) {
+      setRestoreError(cause instanceof Error ? cause.message : "Could not restore the backup.");
+    } finally {
+      setRestoreSaving(false);
+    }
+  }
+
   return (
     <AppShell active="/settings" className="settings-page">
       <section className="settings-content">
@@ -187,7 +345,15 @@ export default function SettingsWorkspace() {
             <h1>Settings</h1>
             <p>Review local directories and limits, approved roots, quiet hours and the dream schedule.</p>
           </div>
-          <button type="button" className="subtle-button" onClick={() => void load()} disabled={loading}>
+          <button
+            type="button"
+            className="subtle-button"
+            onClick={() => {
+              void load();
+              void loadBackups();
+            }}
+            disabled={loading}
+          >
             {loading ? "Refreshing…" : "Refresh"}
           </button>
         </div>
@@ -251,7 +417,200 @@ export default function SettingsWorkspace() {
                   </table>
                 </div>
               )}
-              <p className="settings-note">Root changes and directory readiness are managed in <a href="/setup">Setup</a>.</p>
+              <form className="settings-form" onSubmit={(event) => void addApprovedRoot(event)}>
+                <div className="settings-form-row">
+                  <label className="settings-field" htmlFor="root-path">
+                    Directory path
+                    <input
+                      id="root-path"
+                      type="text"
+                      placeholder="/Users/you/Projects"
+                      value={rootForm.path}
+                      onChange={(event) => setRootForm((current) => ({ ...current, path: event.target.value }))}
+                    />
+                  </label>
+                  <label className="settings-field" htmlFor="root-label">
+                    Label
+                    <input
+                      id="root-label"
+                      type="text"
+                      maxLength={80}
+                      value={rootForm.label}
+                      onChange={(event) => setRootForm((current) => ({ ...current, label: event.target.value }))}
+                    />
+                  </label>
+                  <label className="settings-field" htmlFor="root-mode">
+                    Mode
+                    <select
+                      id="root-mode"
+                      value={rootForm.mode}
+                      onChange={(event) => setRootForm((current) => ({ ...current, mode: event.target.value }))}
+                    >
+                      <option value="READ_ONLY">Read-only</option>
+                      <option value="READ_WRITE">Read/write</option>
+                      <option value="ARTIFACT_WRITE">Artifact write</option>
+                    </select>
+                  </label>
+                  <button type="submit" className="primary-button" disabled={rootSaving}>
+                    {rootSaving ? "Adding…" : "Add approved root"}
+                  </button>
+                </div>
+                {rootNotice && <p role="status" className="setup-message">{rootNotice}</p>}
+                {rootError && <p role="alert" className="setup-alert">{rootError}</p>}
+              </form>
+              <p className="settings-note">Directory readiness is also managed in <a href="/setup">Setup</a>.</p>
+            </section>
+
+            <section className="settings-card" aria-labelledby="backup-heading">
+              <div className="setup-card-heading">
+                <div>
+                  <p className="setup-eyebrow">SYSTEM</p>
+                  <h2 id="backup-heading">Backup and restore</h2>
+                </div>
+                <span className="model-count">{backups.length} backups</span>
+              </div>
+              <form className="settings-form" onSubmit={(event) => void createBackup(event)}>
+                <label className="settings-check" htmlFor="backup-include-workspace">
+                  <input
+                    id="backup-include-workspace"
+                    type="checkbox"
+                    checked={backupForm.includeWorkspace}
+                    onChange={(event) => setBackupForm({ includeWorkspace: event.target.checked })}
+                  />
+                  Include workspace files
+                </label>
+                <div className="settings-form-actions">
+                  <button type="submit" className="primary-button" disabled={backupSaving}>
+                    {backupSaving ? "Creating…" : "Create backup"}
+                  </button>
+                </div>
+                {backupNotice && <p role="status" className="setup-message">{backupNotice}</p>}
+                {backupError && <p role="alert" className="setup-alert">{backupError}</p>}
+              </form>
+
+              <div className="settings-run-status">
+                {backupsLoading && backups.length === 0 ? (
+                  <LoadingBlock label="Loading backups…" />
+                ) : backupsLoadError ? (
+                  <ErrorNotice message={backupsLoadError} onRetry={() => void loadBackups()} />
+                ) : backups.length === 0 ? (
+                  <EmptyState title="No system backups are recorded yet." />
+                ) : (
+                  <div className="settings-table-wrap">
+                    <table className="settings-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">Backup</th>
+                          <th scope="col">Created</th>
+                          <th scope="col">Includes</th>
+                          <th scope="col">Files</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {backups.map((backup) => (
+                          <tr key={backup.id}>
+                            <td><code>{backup.id}</code></td>
+                            <td>{formatDate(backup.createdAt)}</td>
+                            <td>{backup.includeWorkspace ? "Memory + workspace" : "Memory"}</td>
+                            <td>{backup.fileCount} files · {backup.totalBytes} bytes</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {backups.length > 0 && (
+                <form className="settings-form" onSubmit={(event) => void restoreBackup(event)}>
+                  <div className="settings-form-row">
+                    <label className="settings-field" htmlFor="restore-backup">
+                      Backup
+                      <select
+                        id="restore-backup"
+                        value={selectedBackupId}
+                        onChange={(event) =>
+                          setRestoreForm((current) => ({
+                            ...current,
+                            backupId: event.target.value,
+                            restoreWorkspace: false
+                          }))
+                        }
+                      >
+                        {backups.map((backup) => (
+                          <option key={backup.id} value={backup.id}>
+                            {backup.id} ({backup.includeWorkspace ? "memory + workspace" : "memory"})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <button
+                      type="submit"
+                      className="primary-button"
+                      disabled={restoreSaving || restoreForm.confirmation !== "RESTORE" || !selectedBackupId}
+                    >
+                      {restoreSaving ? "Restoring…" : "Restore selected backup"}
+                    </button>
+                  </div>
+                  <label className="settings-check" htmlFor="restore-workspace">
+                    <input
+                      id="restore-workspace"
+                      type="checkbox"
+                      disabled={!selectedBackup?.includeWorkspace}
+                      checked={restoreForm.restoreWorkspace && Boolean(selectedBackup?.includeWorkspace)}
+                      onChange={(event) =>
+                        setRestoreForm((current) => ({ ...current, restoreWorkspace: event.target.checked }))
+                      }
+                    />
+                    Restore workspace files
+                  </label>
+                  <label className="settings-check" htmlFor="restore-database">
+                    <input
+                      id="restore-database"
+                      type="checkbox"
+                      checked={restoreForm.restoreDatabase}
+                      onChange={(event) =>
+                        setRestoreForm((current) => ({
+                          ...current,
+                          restoreDatabase: event.target.checked,
+                          switchConnection: event.target.checked ? current.switchConnection : false
+                        }))
+                      }
+                    />
+                    Restore database into a fresh fuse_restore database
+                  </label>
+                  <label className="settings-check" htmlFor="restore-switch">
+                    <input
+                      id="restore-switch"
+                      type="checkbox"
+                      disabled={!restoreForm.restoreDatabase}
+                      checked={restoreForm.restoreDatabase && restoreForm.switchConnection}
+                      onChange={(event) =>
+                        setRestoreForm((current) => ({ ...current, switchConnection: event.target.checked }))
+                      }
+                    />
+                    Switch the .env database connection after restore (requires restart)
+                  </label>
+                  <label className="settings-field" htmlFor="restore-confirmation">
+                    Type RESTORE to confirm
+                    <input
+                      id="restore-confirmation"
+                      type="text"
+                      autoComplete="off"
+                      value={restoreForm.confirmation}
+                      onChange={(event) =>
+                        setRestoreForm((current) => ({ ...current, confirmation: event.target.value }))
+                      }
+                    />
+                  </label>
+                  <p className="settings-note">
+                    Restoring replaces the memory directory (and workspace if selected) and keeps the previous copy beside it. Existing backups are never deleted.
+                  </p>
+                  {restoreNotice && <p role="status" className="setup-message">{restoreNotice}</p>}
+                  {restoreError && <p role="alert" className="setup-alert">{restoreError}</p>}
+                </form>
+              )}
+              <p className="settings-note">System backups are stored under <code>backups/system</code> in the configured memory folder.</p>
             </section>
 
             <section className="settings-card" aria-labelledby="limits-heading">

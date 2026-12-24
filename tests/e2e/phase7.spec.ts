@@ -68,7 +68,7 @@ test("models page renders all management sections", async ({ page }) => {
 test("settings page renders aggregate sections", async ({ page }) => {
   await page.goto("/settings");
   await expect(page.getByRole("heading", { name: "Settings", exact: true, level: 1 })).toBeVisible();
-  for (const heading of ["Directories", "Approved roots", "Agent limits", "Quiet hours", "Dream schedule"]) {
+  for (const heading of ["Directories", "Approved roots", "Backup and restore", "Agent limits", "Quiet hours", "Dream schedule"]) {
     await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
   }
   await expect(page.getByText("Memory directory")).toBeVisible();
