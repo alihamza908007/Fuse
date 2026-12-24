@@ -122,10 +122,10 @@ describe("POST /api/v1/models/test", () => {
     expect(await second.json()).toMatchObject({ error: { code: "MODEL_TEST_FAILED" } });
   });
 
-  it("returns 404 MODEL_NOT_FOUND when Ollama reports a missing model", async () => {
+  it("returns 422 MODEL_NOT_FOUND when Ollama reports a missing model", async () => {
     chatMock.mockRejectedValue(new Error("Ollama returned status 404."));
     const response = await POST(postRequest({ model: "missing:latest" }));
-    expect(response.status).toBe(404);
+    expect(response.status).toBe(422);
     expect(await response.json()).toMatchObject({ error: { code: "MODEL_NOT_FOUND" } });
   });
 

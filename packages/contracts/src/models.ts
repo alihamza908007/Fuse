@@ -1,12 +1,7 @@
 import * as z from "zod";
+import { MODEL_ROLE_NAMES } from "./roles";
 
-export const ModelRoleNameSchema = z.enum([
-  "primary",
-  "fast",
-  "memory",
-  "embedding",
-  "vision"
-]);
+export const ModelRoleNameSchema = z.enum(MODEL_ROLE_NAMES);
 
 export const ModelInfoSchema = z.object({
   name: z.string().min(1),
@@ -25,6 +20,5 @@ export const ModelRoleSchema = z.object({
   requiredCapabilities: z.array(z.string())
 });
 
-export type ModelRoleName = z.infer<typeof ModelRoleNameSchema>;
 export type ModelInfo = z.infer<typeof ModelInfoSchema>;
 export type ModelRole = z.infer<typeof ModelRoleSchema>;

@@ -3,14 +3,17 @@
 import AppShell from "./app-shell";
 
 import { useCallback, useEffect, useState } from "react";
+import {
+  MODEL_ROLE_LABELS,
+  MODEL_ROLE_NAMES,
+  MODEL_ROLE_REQUIRED_CAPABILITIES,
+  type ModelRoleName
+} from "@fuse/contracts/roles";
 
-type RoleName = "primary" | "fast" | "memory" | "embedding" | "vision";
+type RoleName = ModelRoleName;
 type Model = { name: string; capabilities: string[]; parameterSize: string | null; contextLength: number | null };
 type Role = { role: RoleName; modelName: string | null; enabled: boolean; requiredCapabilities: string[] };
 type Status = { ollamaReachable: boolean; models: Model[]; roles: Role[]; missingRoles: RoleName[]; memoryReady: boolean; workspaceReady: boolean; workerOnline: boolean; databaseReady: boolean };
-const roleNames: RoleName[] = ["primary", "fast", "memory", "embedding", "vision"];
-const capabilityMap: Record<RoleName, string[]> = { primary: ["completion", "tools"], fast: ["completion"], memory: ["completion"], embedding: ["embedding"], vision: ["vision"] };
-const labelMap: Record<RoleName, string> = { primary: "Primary agent model", fast: "Fast model", memory: "Memory model", embedding: "Embedding model", vision: "Vision model" };
 
 export default function SetupWorkspace() {
   const [status, setStatus] = useState<Status | null>(null);
@@ -31,7 +34,7 @@ export default function SetupWorkspace() {
       const [statusBody, rolesBody] = await Promise.all([statusResponse.json(), rolesResponse.json()]);
       if (!statusResponse.ok) throw new Error(statusBody.error?.message ?? "Could not load system status.");
       const loaded = rolesResponse.ok ? rolesBody as Role[] : [];
-      const normalized = roleNames.map((role) => loaded.find((item) => item.role === role) ?? ({ role, modelName: null, enabled: true, requiredCapabilities: capabilityMap[role] }));
+      const normalized = MODEL_ROLE_NAMES.map((role) => loaded.find((item) => item.role === role) ?? ({ role, modelName: null, enabled: true, requiredCapabilities: [...MODEL_ROLE_REQUIRED_CAPABILITIES[role]] }));
       setStatus(statusBody);
       setRoles(normalized);
       if (!statusBody.ollamaReachable) setMessage("Ollama is not reachable. Start Ollama to discover installed models.");
@@ -58,7 +61,13 @@ export default function SetupWorkspace() {
   async function saveRoles() {
     setSaving(true); setMessage(""); setError("");
     try {
-      const response = await fetch("/api/v1/models/roles", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ roles }) });
+      const response = await fetch("/api/v1/models/roles", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          roles: roles.map(({ role, modelName, enabled }) => ({ role, modelName, enabled }))
+        })
+      });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error?.message ?? "Could not save model roles.");
       setRoles(body);
@@ -96,10 +105,10 @@ export default function SetupWorkspace() {
 
         {status && <section className="setup-card" aria-labelledby="models-heading">
           <div className="setup-card-heading"><div><p className="setup-eyebrow">MODEL ROUTING</p><h2 id="models-heading">Choose installed models</h2></div><span className="model-count">{status.models.length} discovered</span></div>
-          {!status.ollamaReachable ? <p className="setup-empty">Ollama is not reachable. No models are assumed or downloaded by FUSE.</p> : status.models.length === 0 ? <p className="setup-empty">Ollama is online, but it has no installed models.</p> : <div className="role-grid">{roleNames.map((role) => {
-            const options = status.models.filter((model) => capabilityMap[role].every((capability) => model.capabilities.includes(capability)));
+          {!status.ollamaReachable ? <p className="setup-empty">Ollama is not reachable. No models are assumed or downloaded by FUSE.</p> : status.models.length === 0 ? <p className="setup-empty">Ollama is online, but it has no installed models.</p> : <div className="role-grid">{MODEL_ROLE_NAMES.map((role) => {
+            const options = status.models.filter((model) => MODEL_ROLE_REQUIRED_CAPABILITIES[role].every((capability) => model.capabilities.includes(capability)));
             const selected = roles.find((item) => item.role === role)?.modelName ?? "";
-            return <label className="role-field" key={role}><span>{labelMap[role]}</span><select aria-label={labelMap[role]} value={selected} onChange={(event) => setRoleModel(role, event.target.value)}><option value="">Not assigned</option>{options.map((model) => <option value={model.name} key={model.name}>{model.name}{model.parameterSize ? ` · ${model.parameterSize}` : ""}</option>)}</select><small>{options.length ? `${options.length} compatible model${options.length === 1 ? "" : "s"}` : `No models with ${capabilityMap[role].join(" + ")} capability`}</small></label>;
+            return <label className="role-field" key={role}><span>{MODEL_ROLE_LABELS[role]}</span><select aria-label={MODEL_ROLE_LABELS[role]} value={selected} onChange={(event) => setRoleModel(role, event.target.value)}><option value="">Not assigned</option>{options.map((model) => <option value={model.name} key={model.name}>{model.name}{model.parameterSize ? ` · ${model.parameterSize}` : ""}</option>)}</select><small>{options.length ? `${options.length} compatible model${options.length === 1 ? "" : "s"}` : `No models with ${MODEL_ROLE_REQUIRED_CAPABILITIES[role].join(" + ")} capability`}</small></label>;
           })}</div>}
           <button className="primary-button" onClick={() => void saveRoles()} disabled={saving || !status.ollamaReachable || !roles.some((role) => role.modelName)}>{saving ? "Saving…" : "Save model roles"}</button>
         </section>}

@@ -1,7 +1,7 @@
 "use client";
 
 import AppShell from "./app-shell";
-import { Badge, EmptyState, ErrorNotice, LoadingBlock, PartialNotice } from "./ui-states";
+import { Badge, EmptyState, ErrorNotice, LoadingBlock } from "./ui-states";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { NAV_ITEMS } from "../lib/navigation";
@@ -94,7 +94,7 @@ export default function CommandCenter() {
   const [notifications, setNotifications] = useState<Notification[] | null>(null);
   const [notificationsError, setNotificationsError] = useState("");
   const [notificationActionError, setNotificationActionError] = useState("");
-  const [markingId, setMarkingId] = useState<string | null>(null);
+  const [markingIds, setMarkingIds] = useState<string[]>([]);
   const [dream, setDream] = useState<DreamResponse | null>(null);
   const [dreamError, setDreamError] = useState("");
   const [composer, setComposer] = useState("");
@@ -164,6 +164,7 @@ export default function CommandCenter() {
       if (!response.ok) throw new Error(extractErrorMessage(body, "Notifications are unavailable."));
       setNotifications(Array.isArray(body) ? (body as Notification[]) : []);
       setNotificationsError("");
+      setNotificationActionError("");
     } catch (cause) {
       setNotificationsError(cause instanceof Error ? cause.message : "Notifications are unavailable.");
     }
@@ -240,7 +241,7 @@ export default function CommandCenter() {
 
   async function markNotificationRead(id: string) {
     setNotificationActionError("");
-    setMarkingId(id);
+    setMarkingIds((current) => current.includes(id) ? current : [...current, id]);
     try {
       const response = await fetch("/api/v1/proactivity/notifications", {
         method: "PUT",
@@ -249,13 +250,14 @@ export default function CommandCenter() {
       });
       const body = await response.json().catch(() => null);
       if (!response.ok) throw new Error(extractErrorMessage(body, "Could not mark the notification as read."));
+      setNotificationActionError("");
       setNotifications((current) =>
         current ? current.map((item) => (item.id === id ? { ...item, read: true } : item)) : current
       );
     } catch (cause) {
       setNotificationActionError(cause instanceof Error ? cause.message : "Could not mark the notification as read.");
     } finally {
-      setMarkingId(null);
+      setMarkingIds((current) => current.filter((item) => item !== id));
     }
   }
 
@@ -490,7 +492,7 @@ export default function CommandCenter() {
             </div>
             {notifications === null && !notificationsError && <LoadingBlock label="Loading notifications…" />}
             {notificationsError && <ErrorNotice message={notificationsError} onRetry={() => void loadNotifications()} />}
-            {notificationActionError && <PartialNotice message={notificationActionError} />}
+            {notificationActionError && <p role="alert" className="ui-partial">{notificationActionError}</p>}
             {notifications && unreadNotifications.length === 0 && (
               <EmptyState title="No unread notifications." detail="New proactivity alerts will appear here." />
             )}
@@ -512,9 +514,9 @@ export default function CommandCenter() {
                       type="button"
                       className="subtle-button"
                       onClick={() => void markNotificationRead(notification.id)}
-                      disabled={markingId === notification.id}
+                      disabled={markingIds.includes(notification.id)}
                     >
-                      {markingId === notification.id ? "Marking…" : "Mark read"}
+                      {markingIds.includes(notification.id) ? "Marking…" : "Mark read"}
                     </button>
                   </li>
                 ))}

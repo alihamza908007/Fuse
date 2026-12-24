@@ -11,6 +11,8 @@ export default function SiteHeader({ active }: { active: string }) {
 
   useEffect(() => {
     if (!menuOpen) return;
+    const main = document.getElementById("main");
+    main?.setAttribute("inert", "");
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setMenuOpen(false);
@@ -18,7 +20,10 @@ export default function SiteHeader({ active }: { active: string }) {
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      main?.removeAttribute("inert");
+    };
   }, [menuOpen]);
 
   return (

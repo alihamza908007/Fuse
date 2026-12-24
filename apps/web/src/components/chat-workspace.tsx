@@ -53,22 +53,25 @@ export default function ChatWorkspace() {
   const openConversation = useCallback(async (id: string) => {
     try {
       const response = await fetch(`/api/v1/conversations/${id}`, { cache: "no-store" });
+      if (response.status === 404) {
+        setNotice("Conversation not found.");
+        return;
+      }
       if (!response.ok) {
         setNotice("This conversation is temporarily unavailable. Try again once the local database is running.");
         return;
       }
       const data = await response.json() as { messages: Message[]; active?: boolean; runs?: Array<{ id: string }> };
+      const latestRunId = typeof data.runs?.[0]?.id === "string" ? data.runs[0].id : null;
+      const activeRunId = data.active ? latestRunId : null;
       setConversationId(id);
       setMessages(data.messages);
       setNotice("");
-      const latestRunId = data.runs?.[0]?.id;
-      if (data.active && typeof latestRunId === "string") {
-        setBusy(true);
-        setStreamText("");
-        setActivity("");
-        setMatchedSkills([]);
-        setRunId(latestRunId);
-      }
+      setBusy(activeRunId !== null);
+      setRunId(activeRunId);
+      setStreamText("");
+      setActivity("");
+      setMatchedSkills([]);
     } catch {
       setNotice("This conversation is temporarily unavailable. Try again once the local database is running.");
     }
@@ -119,37 +122,45 @@ export default function ChatWorkspace() {
 
   useEffect(() => {
     if (!runId) return;
+    let active = true;
     const events = new EventSource(`/api/v1/runs/${runId}/events`);
     events.addEventListener("update", (event) => {
+      if (!active) return;
       const state = JSON.parse((event as MessageEvent<string>).data) as RunState;
       setMessages(state.messages);
       if (["completed", "failed", "cancelled"].includes(state.status)) {
+        active = false;
+        events.close();
         setBusy(false);
         setRunId(null);
         setStreamText("");
         setActivity("");
         setNotice(state.error ?? (state.status === "failed" ? "The run failed." : ""));
-        events.close();
         void refreshConversations();
       }
     });
     events.addEventListener("message.delta", (event) => {
+      if (!active) return;
       const data = JSON.parse((event as MessageEvent<string>).data) as { content?: string };
       if (data.content) setStreamText((current) => current + data.content);
     });
     events.addEventListener("tool.started", (event) => {
+      if (!active) return;
       const data = JSON.parse((event as MessageEvent<string>).data) as { name?: string };
       if (data.name) setActivity(`Using ${data.name.replace(/_/g, " ")}…`);
     });
     events.addEventListener("tool.result", (event) => {
+      if (!active) return;
       const data = JSON.parse((event as MessageEvent<string>).data) as { summary?: string };
       if (data.summary) setActivity(data.summary);
     });
     events.addEventListener("plan.created", (event) => {
+      if (!active) return;
       const data = JSON.parse((event as MessageEvent<string>).data) as { goal?: string };
       if (data.goal) setActivity(`Planning: ${data.goal}`);
     });
     events.addEventListener("skill.matched", (event) => {
+      if (!active) return;
       const data = JSON.parse((event as MessageEvent<string>).data) as { slug?: string; name?: string };
       const slug = data.slug;
       const name = data.name;
@@ -158,6 +169,8 @@ export default function ChatWorkspace() {
       }
     });
     events.addEventListener("error", () => {
+      if (!active) return;
+      active = false;
       events.close();
       setBusy(false);
       setRunId(null);
@@ -165,7 +178,10 @@ export default function ChatWorkspace() {
       setActivity("");
       setNotice("The live run connection was interrupted. Your conversation remains saved.");
     });
-    return () => events.close();
+    return () => {
+      active = false;
+      events.close();
+    };
   }, [runId, refreshConversations]);
 
   async function createConversation() {
@@ -178,6 +194,11 @@ export default function ChatWorkspace() {
     setConversationId(conversation.id);
     setMessages([]);
     setNotice("");
+    setBusy(false);
+    setRunId(null);
+    setStreamText("");
+    setActivity("");
+    setMatchedSkills([]);
   }
 
   async function sendMessage(event?: FormEvent) {

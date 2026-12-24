@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { loadEnv } from "@fuse/config";
-import { ModelRoleNameSchema, type ModelRoleName } from "@fuse/contracts";
+import { ModelRoleNameSchema } from "@fuse/contracts";
+import { MODEL_ROLE_REQUIRED_CAPABILITIES } from "@fuse/contracts/roles";
 import { listModelRoles } from "@fuse/database";
 import { OllamaClient } from "@fuse/ollama";
 import { isSameOriginMutation } from "../../../../../lib/local-origin";
@@ -19,14 +20,6 @@ const TestInput = z
   .strict()
   .refine((value) => Boolean(value.role) !== Boolean(value.model));
 
-const ROLE_CAPABILITIES: Record<ModelRoleName, string[]> = {
-  primary: ["completion", "tools"],
-  fast: ["completion"],
-  memory: ["completion"],
-  embedding: ["embedding"],
-  vision: ["vision"]
-};
-
 function errorResponse(status: number, code: string, message: string): Response {
   return Response.json({ error: { code, message } }, { status });
 }
@@ -34,7 +27,7 @@ function errorResponse(status: number, code: string, message: string): Response 
 function mapTestError(error: unknown): Response {
   const message = error instanceof Error ? error.message.toLowerCase() : "";
   if (/status 404\b/.test(message)) {
-    return errorResponse(404, "MODEL_NOT_FOUND", "The requested model was not found in Ollama.");
+    return errorResponse(422, "MODEL_NOT_FOUND", "The requested model was not found in Ollama.");
   }
   if (/cancel|abort|timed out|timeout/.test(message)) {
     return errorResponse(
@@ -62,7 +55,7 @@ export async function POST(request: Request) {
   let model = input.data.model;
 
   if (role) {
-    if (!ROLE_CAPABILITIES[role].includes("completion")) {
+    if (!MODEL_ROLE_REQUIRED_CAPABILITIES[role].includes("completion")) {
       return errorResponse(422, "MODEL_NOT_TESTABLE", `The ${role} role does not support completion test requests.`);
     }
     try {

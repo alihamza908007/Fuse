@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { buildModelWarnings, classifyMemoryPressure, isLargeModel, parameterBillions } from "./model-health";
+import {
+  buildModelWarnings,
+  classifyMemoryPressure,
+  isLargeModel,
+  parameterBillions,
+  sortInstalledModels
+} from "./model-health";
 
 describe("model health helpers", () => {
   it("classifies memory pressure thresholds", () => {
@@ -53,5 +59,26 @@ describe("model health helpers", () => {
 
   it("warns on high memory pressure", () => {
     expect(buildModelWarnings([], "high")[0]).toMatch(/memory pressure/i);
+  });
+
+  it("sorts installed models tool-capable first then by name without mutating input", () => {
+    const input = [
+      { name: "zeta:latest", capabilities: ["completion"], sizeBytes: 1 },
+      { name: "embed:latest", capabilities: ["embedding"], sizeBytes: 1 },
+      { name: "beta:latest", capabilities: ["completion", "tools"], sizeBytes: 1 },
+      { name: "alpha:latest", capabilities: ["completion", "tools"], sizeBytes: 1 }
+    ];
+    expect(sortInstalledModels(input).map((model) => model.name)).toEqual([
+      "alpha:latest",
+      "beta:latest",
+      "embed:latest",
+      "zeta:latest"
+    ]);
+    expect(input.map((model) => model.name)).toEqual([
+      "zeta:latest",
+      "embed:latest",
+      "beta:latest",
+      "alpha:latest"
+    ]);
   });
 });

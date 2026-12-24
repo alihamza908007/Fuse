@@ -3,6 +3,8 @@ import { db, listApprovedRoots } from "@fuse/database";
 import {
   getMemoryDreamSchedule,
   getProactivityQuietHours,
+  MEMORY_DREAM_SCHEDULE_KEY,
+  PROACTIVITY_QUIET_HOURS_KEY,
   type MemoryDreamSchedule,
   type ProactivityQuietHours
 } from "@fuse/memory";
@@ -44,14 +46,25 @@ export type SettingsResponse = {
     approvalTtlHours: number;
     webPort: number;
     dbPort: number;
-    ollamaBaseUrl: string;
+    ollamaEndpoint: string;
   };
   roots: SettingsRoot[];
   quietHours: ProactivityQuietHours;
   dreamSchedule: MemoryDreamSchedule;
   latestScheduledRun: ScheduledDreamRunSummary | null;
   activeDreamRun: ActiveDreamRunSummary | null;
+  updatedAt: string | null;
 };
+
+export function sanitizeOllamaEndpoint(raw: string): string {
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return "Configured endpoint";
+    return url.origin;
+  } catch {
+    return "Configured endpoint";
+  }
+}
 
 export async function buildApprovedRoots(): Promise<SettingsResponse["roots"]> {
   const records = await listApprovedRoots();
@@ -68,7 +81,7 @@ export async function buildApprovedRoots(): Promise<SettingsResponse["roots"]> {
 
 export async function buildSettingsResponse(): Promise<SettingsResponse> {
   const env = loadEnv();
-  const [roots, quietHours, dreamSchedule, latestScheduledRun, activeDreamRun] = await Promise.all([
+  const [roots, quietHours, dreamSchedule, latestScheduledRun, activeDreamRun, settingRows] = await Promise.all([
     buildApprovedRoots(),
     getProactivityQuietHours(),
     getMemoryDreamSchedule(),
@@ -91,8 +104,16 @@ export async function buildSettingsResponse(): Promise<SettingsResponse> {
       where: { status: { in: ["QUEUED", "RUNNING"] } },
       orderBy: { createdAt: "desc" },
       select: { id: true, status: true, trigger: true, createdAt: true }
+    }),
+    db.appSetting.findMany({
+      where: { key: { in: [PROACTIVITY_QUIET_HOURS_KEY, MEMORY_DREAM_SCHEDULE_KEY] } },
+      select: { updatedAt: true }
     })
   ]);
+  const latestSettingUpdate = settingRows.reduce<Date | null>(
+    (latest, row) => (latest === null || row.updatedAt > latest ? row.updatedAt : latest),
+    null
+  );
 
   return {
     directories: {
@@ -107,7 +128,7 @@ export async function buildSettingsResponse(): Promise<SettingsResponse> {
       approvalTtlHours: env.FUSE_APPROVAL_TTL_HOURS,
       webPort: env.FUSE_WEB_PORT,
       dbPort: env.FUSE_DB_PORT,
-      ollamaBaseUrl: env.OLLAMA_BASE_URL
+      ollamaEndpoint: sanitizeOllamaEndpoint(env.OLLAMA_BASE_URL)
     },
     roots,
     quietHours,
@@ -132,6 +153,7 @@ export async function buildSettingsResponse(): Promise<SettingsResponse> {
           trigger: activeDreamRun.trigger,
           createdAt: activeDreamRun.createdAt.toISOString()
         }
-      : null
+      : null,
+    updatedAt: latestSettingUpdate ? latestSettingUpdate.toISOString() : null
   };
 }

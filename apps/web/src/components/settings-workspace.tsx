@@ -3,6 +3,7 @@
 import AppShell from "./app-shell";
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
+import { EmptyState, ErrorNotice, LoadingBlock } from "./ui-states";
 
 type QuietHours = { enabled: boolean; start: string; end: string };
 type DreamSchedule = { enabled: boolean; intervalHours: number; lookbackDays: number; batchLimit: number };
@@ -25,14 +26,22 @@ type Settings = {
     approvalTtlHours: number;
     webPort: number;
     dbPort: number;
-    ollamaBaseUrl: string;
+    ollamaEndpoint: string;
   };
   roots: SettingsRoot[];
   quietHours: QuietHours;
   dreamSchedule: DreamSchedule;
   latestScheduledRun: LatestScheduledRun | null;
   activeDreamRun: ActiveDreamRun | null;
+  updatedAt: string | null;
 };
+
+type SettingsPatchBody =
+  | Settings
+  | {
+      saved?: { quietHours?: QuietHours; dreamSchedule?: DreamSchedule };
+      warning?: string;
+    };
 
 const HHMM_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -66,10 +75,10 @@ export default function SettingsWorkspace() {
   const [dreamNotice, setDreamNotice] = useState("");
   const [dreamError, setDreamError] = useState("");
 
-  const applySettings = useCallback((next: Settings) => {
+  const applySettings = useCallback((next: Settings, forms: { quiet?: boolean; dream?: boolean } = { quiet: true, dream: true }) => {
     setSettings(next);
-    setQuietForm(next.quietHours);
-    setDreamForm(next.dreamSchedule);
+    if (forms.quiet) setQuietForm(next.quietHours);
+    if (forms.dream) setDreamForm(next.dreamSchedule);
   }, []);
 
   const load = useCallback(async () => {
@@ -106,9 +115,17 @@ export default function SettingsWorkspace() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ quietHours: quietForm })
       });
-      const body = await response.json().catch(() => null);
+      const body = (await response.json().catch(() => null)) as SettingsPatchBody | null;
       if (!response.ok) throw new Error(errorMessage(body, "Could not save quiet hours."));
-      applySettings(body as Settings);
+      if (body && "warning" in body && body.warning) {
+        const savedQuietHours = body.saved?.quietHours;
+        if (savedQuietHours) {
+          setSettings((current) => (current ? { ...current, quietHours: savedQuietHours } : current));
+        }
+        setQuietNotice(body.warning);
+        return;
+      }
+      applySettings(body as Settings, { quiet: true });
       setQuietNotice("Quiet hours saved.");
     } catch (cause) {
       setQuietError(cause instanceof Error ? cause.message : "Could not save quiet hours.");
@@ -142,9 +159,17 @@ export default function SettingsWorkspace() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ dreamSchedule: dreamForm })
       });
-      const body = await response.json().catch(() => null);
+      const body = (await response.json().catch(() => null)) as SettingsPatchBody | null;
       if (!response.ok) throw new Error(errorMessage(body, "Could not save dream schedule."));
-      applySettings(body as Settings);
+      if (body && "warning" in body && body.warning) {
+        const savedDreamSchedule = body.saved?.dreamSchedule;
+        if (savedDreamSchedule) {
+          setSettings((current) => (current ? { ...current, dreamSchedule: savedDreamSchedule } : current));
+        }
+        setDreamNotice(body.warning);
+        return;
+      }
+      applySettings(body as Settings, { dream: true });
       setDreamNotice("Dream schedule saved.");
     } catch (cause) {
       setDreamError(cause instanceof Error ? cause.message : "Could not save dream schedule.");
@@ -167,15 +192,8 @@ export default function SettingsWorkspace() {
           </button>
         </div>
 
-        {loading && settings === null && (
-          <p className="setup-status" role="status">Loading settings…</p>
-        )}
-        {loadError && (
-          <div role="alert" className="setup-alert settings-load-error">
-            <p>{loadError}</p>
-            <button type="button" className="subtle-button" onClick={() => void load()}>Retry</button>
-          </div>
-        )}
+        {loading && settings === null && <LoadingBlock label="Loading settings…" />}
+        {loadError && <ErrorNotice message={loadError} onRetry={() => void load()} />}
 
         {settings && (
           <div className="settings-grid">
@@ -208,7 +226,7 @@ export default function SettingsWorkspace() {
                 <span className="model-count">{settings.roots.length} recorded</span>
               </div>
               {settings.roots.length === 0 ? (
-                <p className="setup-empty">No approved roots are recorded yet.</p>
+                <EmptyState title="No approved roots are recorded yet." />
               ) : (
                 <div className="settings-table-wrap">
                   <table className="settings-table">
@@ -251,7 +269,7 @@ export default function SettingsWorkspace() {
                 <div><dt>Approval TTL hours</dt><dd>{settings.limits.approvalTtlHours}</dd></div>
                 <div><dt>Web port</dt><dd>{settings.limits.webPort}</dd></div>
                 <div><dt>Database port</dt><dd>{settings.limits.dbPort}</dd></div>
-                <div><dt>Ollama base URL</dt><dd><code>{settings.limits.ollamaBaseUrl}</code></dd></div>
+                <div><dt>Ollama endpoint</dt><dd><code>{settings.limits.ollamaEndpoint}</code></dd></div>
               </dl>
               <p className="settings-note">Environment values; edit <code>.env</code> and restart FUSE to change them.</p>
             </section>

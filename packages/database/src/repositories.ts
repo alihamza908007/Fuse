@@ -1,6 +1,7 @@
 import { Prisma, type ApprovedRoot, type AuditEvent, type WorkerHeartbeat } from "@prisma/client";
 import { ModelRoleName as PrismaModelRoleName } from "@prisma/client";
 import { type ModelRole as ContractModelRole, type ModelRoleName } from "@fuse/contracts";
+import { MODEL_ROLE_REQUIRED_CAPABILITIES } from "@fuse/contracts/roles";
 import { db } from "./client";
 
 const PRISMA_MODEL_ROLES: Record<ModelRoleName, PrismaModelRoleName> = {
@@ -16,17 +17,7 @@ function toContractModelRoleName(role: PrismaModelRoleName): ModelRoleName {
 }
 
 function requiredCapabilitiesFor(role: ModelRoleName): string[] {
-  switch (role) {
-    case "primary":
-      return ["completion", "tools"];
-    case "fast":
-    case "memory":
-      return ["completion"];
-    case "embedding":
-      return ["embedding"];
-    case "vision":
-      return ["vision"];
-  }
+  return [...MODEL_ROLE_REQUIRED_CAPABILITIES[role]];
 }
 
 export async function upsertWorkerHeartbeat(workerId: string, version: string): Promise<void> {

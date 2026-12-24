@@ -7,7 +7,7 @@ vi.mock("@fuse/database", () => ({
   listApprovedRoots: listApprovedRootsMock
 }));
 
-import { buildApprovedRoots } from "./settings";
+import { buildApprovedRoots, sanitizeOllamaEndpoint } from "./settings";
 
 describe("buildApprovedRoots", () => {
   beforeEach(() => {
@@ -46,5 +46,13 @@ describe("buildApprovedRoots", () => {
     ]);
 
     expect((await buildApprovedRoots()).map((root) => root.label)).toEqual(["Alpha", "Beta"]);
+  });
+
+  it("sanitizes the Ollama endpoint label", () => {
+    expect(sanitizeOllamaEndpoint("http://user:super-secret@ollama.internal:11434/proxy?token=leak#frag")).toBe(
+      "http://ollama.internal:11434"
+    );
+    expect(sanitizeOllamaEndpoint("not a url")).toBe("Configured endpoint");
+    expect(sanitizeOllamaEndpoint("file:///tmp/ollama")).toBe("Configured endpoint");
   });
 });

@@ -18,10 +18,16 @@ const valid = { enabled: true, intervalHours: 24, lookbackDays: 7, batchLimit: 5
 describe("memory dream schedule API", () => {
   beforeEach(async () => {
     await db.appSetting.deleteMany({ where: { key: MEMORY_DREAM_SCHEDULE_KEY } });
+    await db.auditEvent.deleteMany({ where: { targetType: "app_setting", targetId: MEMORY_DREAM_SCHEDULE_KEY } });
     await db.dreamRun.deleteMany();
   });
 
-  afterAll(async () => { await db.$disconnect(); });
+  afterAll(async () => {
+    await db.appSetting.deleteMany({ where: { key: MEMORY_DREAM_SCHEDULE_KEY } });
+    await db.auditEvent.deleteMany({ where: { targetType: "app_setting", targetId: MEMORY_DREAM_SCHEDULE_KEY } });
+    await db.dreamRun.deleteMany();
+    await db.$disconnect();
+  });
 
   it("returns disabled defaults and the latest scheduled run", async () => {
     const run = await db.dreamRun.create({

@@ -4,6 +4,7 @@ import { db } from "../../packages/database/src";
 import { MEMORY_DREAM_SCHEDULE_KEY, PROACTIVITY_QUIET_HOURS_KEY } from "../../packages/memory/src";
 import { GET, PATCH } from "../../apps/web/src/app/api/v1/settings/route";
 import { GET as getRootsRoute } from "../../apps/web/src/app/api/v1/settings/roots/route";
+import { sanitizeOllamaEndpoint } from "../../apps/web/src/lib/settings";
 
 const ORIGIN = "http://127.0.0.1:3210";
 const QUIET_HOURS = { enabled: true, start: "22:00", end: "07:00" };
@@ -32,6 +33,7 @@ async function captureAudits(): Promise<void> {
 describe("settings API integration", () => {
   beforeEach(async () => {
     await db.appSetting.deleteMany({ where: { key: { in: [PROACTIVITY_QUIET_HOURS_KEY, MEMORY_DREAM_SCHEDULE_KEY] } } });
+    await db.auditEvent.deleteMany({ where: { targetType: "app_setting", targetId: { in: [PROACTIVITY_QUIET_HOURS_KEY, MEMORY_DREAM_SCHEDULE_KEY] } } });
     await db.approvedRoot.deleteMany({ where: { label: { startsWith: TEST_ROOT_LABEL } } });
     await db.dreamRun.deleteMany();
   });
@@ -71,8 +73,10 @@ describe("settings API integration", () => {
       approvalTtlHours: env.FUSE_APPROVAL_TTL_HOURS,
       webPort: env.FUSE_WEB_PORT,
       dbPort: env.FUSE_DB_PORT,
-      ollamaBaseUrl: env.OLLAMA_BASE_URL
+      ollamaEndpoint: sanitizeOllamaEndpoint(env.OLLAMA_BASE_URL)
     });
+    expect(body.limits).not.toHaveProperty("ollamaBaseUrl");
+    expect(body.updatedAt).toBeNull();
     expect(body.quietHours).toEqual({ enabled: false, start: "00:00", end: "00:00" });
     expect(body.dreamSchedule).toEqual({ enabled: false, intervalHours: 24, lookbackDays: 7, batchLimit: 5 });
     expect(body.roots).toContainEqual({
@@ -103,6 +107,8 @@ describe("settings API integration", () => {
     const body = await response.json();
     expect(body.quietHours).toEqual(QUIET_HOURS);
     expect(body.dreamSchedule).toEqual(DREAM_SCHEDULE);
+    expect(typeof body.updatedAt).toBe("string");
+    expect(Number.isNaN(Date.parse(body.updatedAt))).toBe(false);
 
     const quietRow = await db.appSetting.findUnique({ where: { key: PROACTIVITY_QUIET_HOURS_KEY } });
     const scheduleRow = await db.appSetting.findUnique({ where: { key: MEMORY_DREAM_SCHEDULE_KEY } });

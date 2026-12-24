@@ -140,7 +140,9 @@ function normalizeStrictTimestamp(value: string | number): string {
   if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) {
     throw new Error(INVALID_RESPONSE_MESSAGE);
   }
-  const calendar = new Date(Date.UTC(year, month - 1, day));
+  const calendar = new Date(0);
+  calendar.setUTCFullYear(year, month - 1, day);
+  calendar.setUTCHours(0, 0, 0, 0);
   if (calendar.getUTCFullYear() !== year || calendar.getUTCMonth() !== month - 1 || calendar.getUTCDate() !== day) {
     throw new Error(INVALID_RESPONSE_MESSAGE);
   }
@@ -155,7 +157,10 @@ function normalizeStrictTimestamp(value: string | number): string {
     offsetMinutes = sign * (offsetHours * 60 + offsetMins);
   }
   const milliseconds = Number(fraction.padEnd(3, "0").slice(0, 3));
-  const timestamp = Date.UTC(year, month - 1, day, hour, minute, second, milliseconds) - offsetMinutes * 60_000;
+  const local = new Date(0);
+  local.setUTCFullYear(year, month - 1, day);
+  local.setUTCHours(hour, minute, second, milliseconds);
+  const timestamp = local.getTime() - offsetMinutes * 60_000;
   const date = new Date(timestamp);
   if (Number.isNaN(date.getTime())) {
     throw new Error(INVALID_RESPONSE_MESSAGE);

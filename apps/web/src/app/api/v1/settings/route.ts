@@ -4,7 +4,9 @@ import {
   MEMORY_DREAM_SCHEDULE_KEY,
   MemoryDreamScheduleSchema,
   PROACTIVITY_QUIET_HOURS_KEY,
-  ProactivityQuietHoursSchema
+  ProactivityQuietHoursSchema,
+  type MemoryDreamSchedule,
+  type ProactivityQuietHours
 } from "@fuse/memory";
 import { isSameOriginMutation } from "../../../../lib/local-origin";
 import { buildSettingsResponse } from "../../../../lib/settings";
@@ -76,6 +78,7 @@ export async function PATCH(request: Request) {
   }
 
   const updates: SettingUpdate[] = [];
+  const saved: { quietHours?: ProactivityQuietHours; dreamSchedule?: MemoryDreamSchedule } = {};
   if (parsed.data.quietHours !== undefined) {
     const quietHours = ProactivityQuietHoursSchema.safeParse(parsed.data.quietHours);
     if (!quietHours.success) {
@@ -84,6 +87,7 @@ export async function PATCH(request: Request) {
         { status: 422 }
       );
     }
+    saved.quietHours = quietHours.data;
     updates.push({
       key: PROACTIVITY_QUIET_HOURS_KEY,
       value: quietHours.data,
@@ -98,6 +102,7 @@ export async function PATCH(request: Request) {
         { status: 422 }
       );
     }
+    saved.dreamSchedule = dreamSchedule.data;
     updates.push({
       key: MEMORY_DREAM_SCHEDULE_KEY,
       value: dreamSchedule.data,
@@ -131,6 +136,9 @@ export async function PATCH(request: Request) {
   try {
     return Response.json(await buildSettingsResponse());
   } catch {
-    return unavailableResponse();
+    return Response.json({
+      saved,
+      warning: "Settings were saved, but the latest settings could not be reloaded. Refresh before making further changes."
+    });
   }
 }

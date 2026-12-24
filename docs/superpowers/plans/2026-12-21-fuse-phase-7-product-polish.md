@@ -241,7 +241,7 @@ Expected: FAIL module not found.
 - [ ] **Step 3: Implement navigation, header and shell**
 
 Before editing `SiteHeader`, run impact:
-`node .gitnexus/run.cjs impact "SiteHeader" --direction upstream --repo .` (expected: callers in 7 workspace components + chat; report risk before proceeding).
+`node .gitnexus/run.cjs impact "SiteHeader" --direction upstream --repo .` (expected: callers in 9 workspace components + chat; report risk before proceeding).
 
 Implement `NAV_ITEMS`; rewrite `SiteHeader` as a client component; create `AppShell`. Migrate each workspace component's wrapper: e.g. `command-center.tsx` becomes `return <AppShell active="/command-center" className="command-page">…</AppShell>;`; other components replace `<main className="x"><SiteHeader active="y" />` with `<AppShell active="y" className="x">` and closing `</main>` with `</AppShell>`. Keep inner `<section>` markup unchanged.
 
@@ -431,11 +431,13 @@ git commit -m "feat: list running Ollama models via /api/ps"
 - Create: `apps/web/src/app/api/v1/models/test/route.test.ts`
 
 **Interfaces:**
-- Consumes: `OllamaClient.listRunning`, `RunningModel` (Task 6); `listModelRoles` (`@fuse/database`); `loadEnv` (`@fuse/config`); `isSameOriginMutation`; `ModelRoleNameSchema` (`@fuse/contracts`).
+- Consumes: `OllamaClient.listRunning`, `RunningModel` (Task 6); `listModelRoles` (`@fuse/database`); `loadEnv` (`@fuse/config`); `isSameOriginMutation`; `ModelRoleNameSchema` (`@fuse/contracts`); shared role constants/helper from `@fuse/contracts/roles` (`MODEL_ROLE_NAMES`, `MODEL_ROLE_REQUIRED_CAPABILITIES`, `supportsRoleCapabilities`).
 - Produces:
-  - `model-health.ts`: `type MemoryPressure = "low" | "elevated" | "high"`; `classifyMemoryPressure(loadedBytes: number, totalBytes: number): MemoryPressure` (≥0.7 high, ≥0.4 elevated, else low; totalBytes ≤0 → low); `parameterBillions(parameterSize: string | null): number` ("566.70M"→0.5667, "20.9B"→20.9, invalid→0); `isLargeModel(model: { parameterSize: string | null; sizeBytes: number }): boolean` (param ≥13 OR sizeBytes ≥ 8*1024^3); `buildModelWarnings(running: Array<{ name: string; parameterSize: string | null; sizeBytes: number }>, pressure: MemoryPressure): string[]` (warning when >2 large loaded models, naming them; warning when pressure is high).
-  - `GET /api/v1/models/ps` → `{ models, totalSizeBytes, totalVramBytes, systemMemoryBytes, pressure, warnings }`; on failure 503 `OLLAMA_OFFLINE` `{ message: "Ollama is not reachable. Start Ollama and try again." }`.
-  - `POST /api/v1/models/test` body exactly one of `{ role }` or `{ model }` → `{ ok: true, model, role?, latencyMs, reply }`; errors as spec §7: 403 `CROSS_ORIGIN`, 422 `INVALID_MODEL_TEST`, 422 `MODEL_ROLE_UNASSIGNED`, 422 `MODEL_NOT_TESTABLE` (role without `completion` capability, e.g. embedding/vision), 404 `MODEL_NOT_FOUND` (Ollama 4xx/404), 502 `MODEL_TEST_FAILED` (timeout or other failure), 503 `OLLAMA_OFFLINE` (connection refused/offline errors). Test prompt `"Reply with the single word OK."`; messages `[{ role: "user", content: prompt }]`; `signal: AbortSignal.timeout(15_000)`; `reply = result.content.trim().slice(0, 200)`.
+  - `model-health.ts`: `type MemoryPressure = "low" | "elevated" | "high"`; `classifyMemoryPressure(loadedBytes: number, totalBytes: number): MemoryPressure` (≥0.7 high, ≥0.4 elevated, else low; totalBytes ≤0 → low); `parameterBillions(parameterSize: string | null): number` ("566.70M"→0.5667, "20.9B"→20.9, invalid→0); `isLargeModel(model: { parameterSize: string | null; sizeBytes: number }): boolean` (param ≥13 OR sizeBytes ≥ 8*1024^3); `buildModelWarnings(running: Array<{ name: string; parameterSize: string | null; sizeBytes: number }>, pressure: MemoryPressure): string[]` (warning when >2 large loaded models, naming them; warning when pressure is high); `sortInstalledModels(models): T[]` (tool-capable first, then locale name, non-mutating).
+  - `@fuse/contracts/roles`: shared role names, labels, required capabilities and capability-support helper used by the database repository, routes, Setup and Model Manager.
+  - `GET /api/v1/models/ps` → `{ models, totalSizeBytes, totalVramBytes, systemMemoryBytes, pressure, warnings }`; on failure 503 `OLLAMA_OFFLINE` `{ error: { code, message } }`.
+  - `POST /api/v1/models/test` body exactly one of `{ role }` or `{ model }` → `{ ok: true, model, role?, latencyMs, reply }`; errors as spec §7: 403 `CROSS_ORIGIN`, 422 `INVALID_MODEL_TEST`, 422 `MODEL_ROLE_UNASSIGNED`, 422 `MODEL_NOT_TESTABLE` (role without `completion` capability, e.g. embedding/vision), 422 `MODEL_NOT_FOUND` (missing model), 502 `MODEL_TEST_FAILED` (timeout or other failure), 503 `OLLAMA_OFFLINE` (connection refused/offline errors), 503 `DATABASE_UNAVAILABLE` (role lookup failure). Test prompt `"Reply with the single word OK."`; messages `[{ role: "user", content: prompt }]`; `signal: AbortSignal.timeout(15_000)`; `reply = result.content.trim().slice(0, 200)`.
+  - Existing `GET/PUT /api/v1/models/roles`: strict unique-role payload, single-role saves supported and audited, enabled incompatible assignments rejected, disabled incompatible assignments allowed, sanitized 503s.
 
 - [ ] **Step 1: Write failing model-health tests**
 
@@ -484,7 +486,9 @@ Implement the four exported functions as specified.
 - both role and model or neither → 422 `INVALID_MODEL_TEST`.
 - cross-origin → 403 `CROSS_ORIGIN`.
 - truncated reply: content `"x".repeat(500)` → reply length 200.
-- chat rejects with timeout/Error → 502 `MODEL_TEST_FAILED`; chat rejects with `"Ollama returned status 404."` → 404 `MODEL_NOT_FOUND`; chat rejects with connection failure / `fetch failed` → 503 `OLLAMA_OFFLINE`.
+- chat rejects with timeout/Error → 502 `MODEL_TEST_FAILED`; chat rejects with `"Ollama returned status 404."` → 422 `MODEL_NOT_FOUND`; chat rejects with connection failure / `fetch failed` → 503 `OLLAMA_OFFLINE`.
+
+`models/roles/route.test.ts`: GET returns stored roles; PUT saves/audits only supplied roles, allows a disabled incompatible assignment, rejects an enabled incompatible assignment with 422 `MODEL_CAPABILITY_MISMATCH`, rejects invalid/duplicate/empty/unknown payloads with 422 `INVALID_ROLES`, rejects cross-origin with 403, and maps failures to sanitized 503.
 
 - [ ] **Step 5: Run route tests to verify they fail**
 
@@ -493,11 +497,11 @@ Expected: FAIL routes not found.
 
 - [ ] **Step 6: Implement both routes**
 
-`ps/route.ts` imports `totalmem` from `node:os`. `test/route.ts` uses `z.object({ role: ModelRoleNameSchema.optional(), model: z.string().trim().min(1).max(200).optional() }).strict().refine(v => Boolean(v.role) !== Boolean(v.model))`; role capability map `{ primary: ["completion","tools"], fast: ["completion"], memory: ["completion"], embedding: ["embedding"], vision: ["vision"] }`; reject role if capabilities omit `"completion"`. Error mapping helper: if error message includes `cancelled`/`aborted`/`timed out`/`timeout` → 502 `MODEL_TEST_FAILED` with timeout message; if includes `status 404` → 404 `MODEL_NOT_FOUND`; if includes `status 4\d\d` → 422/502? Map other 4xx to 404 `MODEL_NOT_FOUND` only for 404 and 502 for other failures; connection/`Ollama request failed` → 503 `OLLAMA_OFFLINE`. Ensure no error message from Ollama base URL leaks.
-
 - [ ] **Step 7: Run tests and typecheck**
 
 Run: `pnpm test -- apps/web/src/lib/model-health.test.ts apps/web/src/app/api/v1/models && pnpm --filter @fuse/web typecheck`
+
+`ps/route.ts` imports `totalmem` from `node:os`. `test/route.ts` uses `z.object({ role: ModelRoleNameSchema.optional(), model: z.string().trim().min(1).max(200).optional() }).strict().refine(v => Boolean(v.role) !== Boolean(v.model))`, uses `MODEL_ROLE_REQUIRED_CAPABILITIES`/`supportsRoleCapabilities` from `@fuse/contracts/roles` instead of duplicate maps, and rejects non-completion roles. Error mapping: timeout/cancel → 502 `MODEL_TEST_FAILED`; `status 404` → 422 `MODEL_NOT_FOUND`; connection/offline → 503 `OLLAMA_OFFLINE`; other failures → 502 `MODEL_TEST_FAILED`. Ensure no error message from the Ollama base URL leaks.
 Expected: PASS.
 
 - [ ] **Step 8: Commit**
@@ -518,10 +522,10 @@ git commit -m "feat: add running model and test request APIs"
 - Modify: `apps/web/src/app/globals.css` (models styles, reuse tokens)
 
 **Interfaces:**
-- Consumes: `AppShell` (Task 3), `ThemeControl` not needed, `GET /api/v1/models`, `GET /api/v1/models/roles`, `PUT /api/v1/models/roles`, `GET /api/v1/models/ps`, `POST /api/v1/models/test`, `GET /api/v1/status`, `model-health` pure helpers (Task 7).
+- Consumes: `AppShell` (Task 3), `ThemeControl` not needed, `GET /api/v1/models`, `GET /api/v1/models/roles`, `PUT /api/v1/models/roles`, `GET /api/v1/models/ps`, `POST /api/v1/models/test`, `GET /api/v1/status`, `model-health` pure helpers (`sortInstalledModels`) and shared role names/labels/capabilities/helper from `@fuse/contracts/roles` (Task 7), shared `ui-states` components (Task 11).
 - Produces: `/models` page rendering `<ModelManager />`; heading `Model Management`; sections with headings `Connection`, `Installed models`, `Running models`, `Model roles`, `Test request`.
 
-- [ ] **Step 1: Build page shell and data loading**
+- [ ] **Step 1: Build page shell and data loading** (use shared `LoadingBlock`, `ErrorNotice` and `EmptyState` components; per-role saved/error feedback stays role-scoped)
 
 `app/models/page.tsx`:
 ```tsx
@@ -532,9 +536,9 @@ export default function ModelsPage() { return <ModelManager />; }
 `model-manager.tsx` (`"use client"`):
 - State per section: `installed: ModelInfo[] | null`, `installedError`, `roles: Role[]`, `rolesError`, `running: PsResponse | null`, `runningError`, `status`, `testResult`, `testError`, `pending`.
 - `refresh()` loads in parallel with `Promise.allSettled`-style independent handling so one failure does not blank the page; normalize roles across the 5 role names using defaults `{ role, modelName: null, enabled: true, requiredCapabilities }`.
-- Installed model card: list name, `parameterSize`, `quantization`, `contextLength` ("8,192 tokens" or "Context unknown"), capability badges, size formatted GiB/MiB. Empty state: "No models are installed in Ollama." Offline state: use error message + retry.
+- Installed model card: use `sortInstalledModels` so tool-capable models sort first then by name; list name, `parameterSize`, `quantization`, `contextLength` ("8,192 tokens" or "Context unknown"), capability badges, size formatted GiB/MiB. Empty state: "No models are installed in Ollama." Offline state: use error message + retry.
 - Running card: show `pressure` badge (Low/Elevated/High), loaded count, total size/VRAM vs system memory, list with name, parameter size, size/Vram, expires time, and warnings list. Offline error shown in-card.
-- Roles card: per role `<select aria-label={label}>` with compatible models (`requiredCapabilities.every(...)`); keep current assignment as an option flagged "incompatible" when it fails capabilities. "Save model roles" button sends all 5 roles to `PUT /api/v1/models/roles`; show success/error. Assignment warning banner when `missingRoles` from `/api/v1/status` is non-empty: names missing roles and notes chat-only mode when primary lacks tools. (No invented warnings beyond installed-vs-capability.)
+- Roles card: per role `<select aria-label={label}>` with compatible models (`supportsRoleCapabilities`), an enabled checkbox independent of model selection, and a per-role save button whose accessible name is `Save <role label>`. Keep current assignment as an option flagged "incompatible" when it fails capabilities. Each save sends only `{ roles: [{ role, modelName, enabled }] }` for that role to `PUT /api/v1/models/roles`; show role-scoped success (`<role label> saved.`) or error without discarding edits in other roles. Assignment warning banner when `missingRoles` from `/api/v1/status` is non-empty: names missing roles and notes chat-only mode when primary lacks tools. (No invented warnings beyond installed-vs-capability.)
 - Test card: select role (only primary/fast/memory) or model, "Run test" button calls `POST /api/v1/models/test`; pending disables; success shows model, `latencyMs`, and reply; error shows message. Clear result on new run.
 - Loading: each section shows a status line while its data is null and no error; use `role="status"` for loading and `role="alert"` for errors.
 
@@ -573,15 +577,15 @@ git commit -m "feat: add Model Management workspace"
 - Consumes: `loadEnv`; `db`, `listApprovedRoots` (`@fuse/database`); `getProactivityQuietHours`, `ProactivityQuietHoursSchema`, `getMemoryDreamSchedule`, `MemoryDreamScheduleSchema`, `MEMORY_DREAM_SCHEDULE_KEY`, `PROACTIVITY_QUIET_HOURS_KEY` (`@fuse/memory`); `isSameOriginMutation`.
 - Produces:
   - `packages/memory`: `PROACTIVITY_QUIET_HOURS_KEY = "proactivity.quietHours"` exported and used by `getProactivityQuietHours`/`setProactivityQuietHours`.
-  - `lib/settings.ts`: `SettingsResponse` type matching design §6.6 plus `latestScheduledRun` and `activeDreamRun` (same projection as `/api/v1/memory/dream/schedule` queries); `roots` rows are `{ id, path, label, mode, updatedAt: string }` from DB metadata only (no `fs` import, no existence probing); `buildApprovedRoots(): Promise<SettingsResponse["roots"]>` maps `listApprovedRoots()`; `buildSettingsResponse(): Promise<SettingsResponse>`.
+  - `lib/settings.ts`: `SettingsResponse` type matching design §6.6 plus `latestScheduledRun`, `activeDreamRun` and `updatedAt` (latest `AppSetting.updatedAt` for quiet hours/dream schedule, or null); `limits.ollamaEndpoint` is sanitized via `sanitizeOllamaEndpoint` to origin-only (`scheme://host:port`) with malformed/non-HTTP values reporting `"Configured endpoint"` and never returning `ollamaBaseUrl`, credentials, path, query or fragment. `roots` rows are `{ id, path, label, mode, updatedAt: string }` from DB metadata only (no `fs` import, no existence probing); `buildApprovedRoots(): Promise<SettingsResponse["roots"]>` maps `listApprovedRoots()`; `buildSettingsResponse(): Promise<SettingsResponse>`.
   - `GET /api/v1/settings` → 200 `SettingsResponse`; failure → 503 `{ error: { code: "SETTINGS_UNAVAILABLE", message: "Settings are temporarily unavailable." } }`.
-  - `PATCH /api/v1/settings` body `{ quietHours?: { enabled, start, end }, dreamSchedule?: { enabled, intervalHours, lookbackDays, batchLimit } }` strict, at least one key, all fields required within each provided object. Wrong origin → 403 `CROSS_ORIGIN`. Invalid → 422 `INVALID_SETTINGS` with message "Quiet hours require enabled, start and end in HH:mm. The dream schedule requires an interval of 1–720 hours, a lookback of 1–31 days and a batch limit of 1–20." After validation, run one `db.$transaction(async (tx) => { ... })` that, for each provided setting, upserts `tx.appSetting` (key from `@fuse/memory`, value as JSON) and creates its audit row with `tx.auditEvent.create` (`actor: "user"`, `targetType: "app_setting"`, action/targetId `proactivity_quiet_hours_updated`/`proactivity.quietHours` and `memory_dream_schedule_updated`/`memory.dream.schedule`, metadata = saved value). If the transaction throws, nothing is committed and the route returns 503 `SETTINGS_UNAVAILABLE`; no swallowed audit errors. On commit, return refreshed `buildSettingsResponse()`.
+  - `PATCH /api/v1/settings` body `{ quietHours?: { enabled, start, end }, dreamSchedule?: { enabled, intervalHours, lookbackDays, batchLimit } }` strict, at least one key, all fields required within each provided object. Wrong origin → 403 `CROSS_ORIGIN`. Invalid → 422 `INVALID_SETTINGS` with message "Quiet hours require enabled, start and end in HH:mm. The dream schedule requires an interval of 1–720 hours, a lookback of 1–31 days and a batch limit of 1–20." After validation, run one `db.$transaction(async (tx) => { ... })` that, for each provided setting, upserts `tx.appSetting` (key from `@fuse/memory`, value as JSON) and creates its audit row with `tx.auditEvent.create` (`actor: "user"`, `targetType: "app_setting"`, action/targetId `proactivity_quiet_hours_updated`/`proactivity.quietHours` and `memory_dream_schedule_updated`/`memory.dream.schedule`, metadata = saved value). If the transaction throws, nothing is committed and the route returns 503 `SETTINGS_UNAVAILABLE`; no swallowed audit errors. On commit, return refreshed `buildSettingsResponse()`; if that reload fails after commit, return 200 `{ saved, warning }` with the committed values and warning "Settings were saved, but the latest settings could not be reloaded. Refresh before making further changes." Dedicated quiet-hours/dream-schedule routes keep `INVALID_QUIET_HOURS`/`INVALID_DREAM_SCHEDULE`; aggregate settings uses `INVALID_SETTINGS`.
   - `GET /api/v1/settings/roots` → `SettingsResponse["roots"]`.
 
 - [ ] **Step 1: Write failing helper/route tests**
 
 `settings/route.test.ts` mocks modules (`@fuse/database` with `db.$transaction`, `db.dreamRun`, `db.agentRun?` as needed, `listApprovedRoots`; `@fuse/memory` schemas/keys/getters; `@fuse/config`; `@fuse/observability` if imported). Mock `db.$transaction` to invoke the callback with a fake `tx` exposing `appSetting.upsert` and `auditEvent.create`. Assert:
-- GET returns aggregate with `directories.memory`, `limits.workerConcurrency`, `roots` (no `exists` property), `quietHours`, `dreamSchedule` when helpers resolve.
+- GET returns aggregate with `directories.memory`, `limits.workerConcurrency`, `limits.ollamaEndpoint` (sanitized origin only, no `ollamaBaseUrl` or secret), `updatedAt`, `roots` (no `exists` property), `quietHours`, `dreamSchedule` when helpers resolve.
 - GET maps thrown error to 503 `SETTINGS_UNAVAILABLE`.
 - PATCH with only `quietHours`: transaction runs; `tx.appSetting.upsert` called once with key `"proactivity.quietHours"` and the parsed value; `tx.auditEvent.create` called once with action `proactivity_quiet_hours_updated`, targetType `app_setting`, targetId `proactivity.quietHours`, metadata equal to the value; no dream upsert/audit.
 - PATCH with only `dreamSchedule`: key `"memory.dream.schedule"`, audit `memory_dream_schedule_updated`; no quiet-hours calls.
@@ -590,6 +594,7 @@ git commit -m "feat: add Model Management workspace"
 - PATCH `{}` and `{ extra: true }` and partial quiet hours (missing `start`) → 422, transaction not called.
 - PATCH cross-origin → 403, transaction not called.
 - Transaction rejects (simulating setting or audit write failure) → 503 `SETTINGS_UNAVAILABLE` and, because no post-transaction success response is returned, the response does not claim settings were saved. (Atomicity itself is guaranteed by passing both writes through one `$transaction` and is verified against real Postgres in the integration test.)
+- Post-commit aggregate read fails → 200 `{ saved: <committed subset>, warning: "..." }`, not 503; the response does not contain the aggregate's directories/limits.
 
 `settings/roots/route.test.ts`: `listApprovedRoots` mocked to return rows with ISO-serializable `updatedAt`; GET returns rows sorted as returned, containing `{ id, path, label, mode, updatedAt }` and no `exists` key; does not import/read the filesystem.
 
@@ -606,7 +611,7 @@ Before editing `schedule.ts`, run `node .gitnexus/run.cjs impact "setProactivity
 
 - [ ] **Step 4: Implement helpers and routes**
 
-`buildApprovedRoots` maps DB rows only: `{ id, path, label, mode, updatedAt: record.updatedAt.toISOString() }` (no filesystem access). `buildSettingsResponse` loads env, quiet hours, dream schedule, roots and the two dream run queries (`latestScheduledRun`, `activeDreamRun`) in parallel; if any rejects, let the route map to 503. PATCH handler: origin check; parse body strictly with explicit Zod schemas (`quietHours: z.object({ enabled: z.boolean(), start: z.string().regex(/^([01]\\d|2[0-3]):[0-5]\\d$/), end: z.string().regex(/^([01]\\d|2[0-3]):[0-5]\\d$/) }).strict()`, `dreamSchedule: z.object({ enabled: z.boolean(), intervalHours: z.number().int().min(1).max(720), lookbackDays: z.number().int().min(1).max(31), batchLimit: z.number().int().min(1).max(20) }).strict()`, top-level `.strict()` + refine at least one key), then re-validate each provided value with `ProactivityQuietHoursSchema`/`MemoryDreamScheduleSchema`; validate everything before starting the transaction. Build an ordered update list, then run `await db.$transaction(async (tx) => { for (const update of updates) { await tx.appSetting.upsert({ where: { key: update.key }, update: { value: update.value as never }, create: { key: update.key, value: update.value as never } }); await tx.auditEvent.create({ data: { actor: "user", action: update.action, targetType: "app_setting", targetId: update.key, metadata: update.value as never } }); } })`. Catch any error → 503 `SETTINGS_UNAVAILABLE`; otherwise return `buildSettingsResponse()`.
+`buildApprovedRoots` maps DB rows only: `{ id, path, label, mode, updatedAt: record.updatedAt.toISOString() }` (no filesystem access). `buildSettingsResponse` loads env, quiet hours, dream schedule, roots, the two dream run queries (`latestScheduledRun`, `activeDreamRun`) and the latest `appSetting.updatedAt` for the two setting keys in parallel; if any rejects, let the GET route map to 503, and the PATCH route return the 200 `{ saved, warning }` response after a committed transaction. `limits` uses `ollamaEndpoint: sanitizeOllamaEndpoint(env.OLLAMA_BASE_URL)` instead of exposing `ollamaBaseUrl`. PATCH handler: origin check; parse body strictly with explicit Zod schemas (`quietHours: z.object({ enabled: z.boolean(), start: z.string().regex(/^([01]\\d|2[0-3]):[0-5]\\d$/), end: z.string().regex(/^([01]\\d|2[0-3]):[0-5]\\d$/) }).strict()`, `dreamSchedule: z.object({ enabled: z.boolean(), intervalHours: z.number().int().min(1).max(720), lookbackDays: z.number().int().min(1).max(31), batchLimit: z.number().int().min(1).max(20) }).strict()`, top-level `.strict()` + refine at least one key), then re-validate each provided value with `ProactivityQuietHoursSchema`/`MemoryDreamScheduleSchema`; validate everything before starting the transaction. Track the committed subset while building an ordered update list, then run `await db.$transaction(async (tx) => { for (const update of updates) { await tx.appSetting.upsert({ where: { key: update.key }, update: { value: update.value as never }, create: { key: update.key, value: update.value as never } }); await tx.auditEvent.create({ data: { actor: "user", action: update.action, targetType: "app_setting", targetId: update.key, metadata: update.value as never } }); } })`. Catch transaction errors → 503 `SETTINGS_UNAVAILABLE`; after commit try `buildSettingsResponse()` and, if reload fails, return 200 `{ saved, warning }`.
 
 - [ ] **Step 5: Write integration test**
 
@@ -617,7 +622,8 @@ Before editing `schedule.ts`, run `node .gitnexus/run.cjs impact "setProactivity
 - PATCH invalid combo leaves both settings absent/default and creates no audit rows.
 - PATCH transaction failure test: force failure by mocking/spying `db.$transaction` to reject for one call in a unit-level test (integration keeps to real writes); integration instead verifies a follow-up valid PATCH after an invalid one still works.
 - `GET /api/v1/settings/roots` includes a created approved root row (created directly with `db.approvedRoot.create`, any temp path string; no filesystem check) and its response has no `exists` field.
-- cleanup afterAll: delete settings, test roots, audits created in test (record ids), `db.$disconnect()`.
+- cleanup: delete settings, test roots and audits created in the test (by recorded ids) after each test and afterAll so tests remain order-independent; `db.$disconnect()`.
+- GET asserts sanitized `limits.ollamaEndpoint` matches `sanitizeOllamaEndpoint(env.OLLAMA_BASE_URL)`, has no `ollamaBaseUrl`, and `updatedAt` is null before writes and an ISO timestamp after a PATCH.
 
 - [ ] **Step 6: Run unit + integration tests**
 
@@ -654,11 +660,11 @@ git commit -m "feat: add transactional settings aggregate and roots APIs"
 - Load `GET /api/v1/settings`; loading status, error alert with Retry.
 - **Directories** card: read-only display of `directories.memory`, `directories.workspace` in monospace; note "Set in `.env`, read-only here." Link to `/setup` for directory readiness/initialisation.
 - **Approved roots** card: read-only list/table of roots from database metadata (label, path, mode, updated time). No existence/readiness badges and no bootstrap buttons; note "Root changes and directory readiness are managed in Setup." with a link to `/setup`.
-- **Agent limits** card: read-only list of env limits from `limits` (worker concurrency, max agent steps, context token budget, artifact retention days, approval TTL hours, web port, DB port, Ollama base URL) labelled as environment values requiring restart.
+- **Agent limits** card: read-only list of env limits from `limits` (worker concurrency, max agent steps, context token budget, artifact retention days, approval TTL hours, web port, DB port, sanitized Ollama endpoint labelled "Ollama endpoint") labelled as environment values requiring restart.
 - **Quiet hours** form: checkbox "Enable quiet hours", two `<input type="time">` labelled Start/End, "Save quiet hours" button → `PATCH /api/v1/settings` `{ quietHours }`; client validates HH:mm before sending; success/error status.
 - **Dream schedule** form: checkbox Enable, number inputs Interval (hours), Lookback (days), Batch limit (1–20) with labels; "Save dream schedule" → PATCH `{ dreamSchedule }`; show latestScheduledRun status/summary/time and activeDreamRun indicator when present; link to `/memory`; success/error status.
 - **Models** link card: link to `/models` ("Manage model roles").
-- All save buttons disable while pending; success in `role="status"`, failure in `role="alert"`. Update local state from PATCH response (full aggregate).
+- All save buttons disable while pending; success in `role="status"`, failure in `role="alert"`. Update local state from PATCH response (full aggregate). Saving one form preserves unsaved edits in the other form. When PATCH returns `{ saved, warning }`, apply only the committed form values locally and show the warning without treating it as a full aggregate. Use shared `LoadingBlock`, `ErrorNotice` and `EmptyState` components.
 
 - [ ] **Step 2: Add CSS**
 

@@ -1,14 +1,22 @@
 import { z } from "zod";
 import { listModelRoles, recordAuditEvent, saveModelRole } from "@fuse/database";
 import { loadEnv } from "@fuse/config";
+import { ModelRoleNameSchema } from "@fuse/contracts";
+import { supportsRoleCapabilities } from "@fuse/contracts/roles";
 import { OllamaClient } from "@fuse/ollama";
 import { isSameOriginMutation } from "../../../../../lib/local-origin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-const RoleName = z.enum(["primary", "fast", "memory", "embedding", "vision"]);
-const Input = z.object({ roles: z.array(z.object({ role: RoleName, modelName: z.string().min(1).nullable(), enabled: z.boolean() })).max(5) });
-const required: Record<z.infer<typeof RoleName>, string[]> = { primary: ["completion", "tools"], fast: ["completion"], memory: ["completion"], embedding: ["embedding"], vision: ["vision"] };
+const RoleInput = z.object({
+  role: ModelRoleNameSchema,
+  modelName: z.string().min(1).nullable(),
+  enabled: z.boolean()
+}).strict();
+const Input = z
+  .object({ roles: z.array(RoleInput).min(1).max(5) })
+  .strict()
+  .refine((value) => new Set(value.roles.map((item) => item.role)).size === value.roles.length);
 
 export async function GET() {
   try { return Response.json(await listModelRoles()); }
@@ -25,7 +33,7 @@ export async function PUT(request: Request) {
     for (const item of input.data.roles) {
       if (!item.enabled || item.modelName === null) continue;
       const model = models.find((candidate) => candidate.name === item.modelName);
-      if (!model || !required[item.role].every((capability) => model.capabilities.includes(capability))) {
+      if (!model || !supportsRoleCapabilities(item.role, model.capabilities)) {
         return Response.json({ error: { code: "MODEL_CAPABILITY_MISMATCH", message: `Selected model does not satisfy the ${item.role} role capabilities.` } }, { status: 422 });
       }
     }

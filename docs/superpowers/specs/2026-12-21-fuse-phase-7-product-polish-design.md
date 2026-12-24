@@ -48,7 +48,7 @@ Anti-goal (failure even if it technically works): a light theme that leaves dark
 
 - No Tailwind. All styling remains custom CSS in `apps/web/src/app/globals.css` (or CSS imported by it).
 - Theme preference lives in `localStorage` under `fuse-theme`; server data never depends on it.
-- Token pairs used for text/background must meet WCAG AA (≥4.5:1 normal text, ≥3:1 large text and UI boundaries). Verified by unit test parsing the token blocks; the checked pairs include faint text (`--text-faint`) on every surface tier (background, surface, raised) in both themes.
+- Token pairs used for text/background must meet WCAG AA (≥4.5:1 normal text, ≥3:1 large text and UI boundaries). Verified by unit test parsing the token blocks; the checked pairs cover primary, secondary, muted and faint text (`--text`, `--text-secondary`, `--text-muted`, `--text-faint`) across background, surface, raised, inset and hover surfaces in both themes, plus accent and status combinations on their soft backgrounds.
 - Never expose Ollama base URL, env secrets or server-only config values that could leak credentials; displaying env limits is limited to non-secret operational numbers and the sanitized endpoint label. The settings API returns the memory/workspace paths (local user paths already shown in Setup) and numeric limits only.
 - Mutation APIs require `isSameOriginMutation` and write `recordAuditEvent`. Model test is inference-only but origin-protected and timeout-bounded.
 - Command palette v1 performs no destructive actions (no cancel/delete/rollback).
@@ -128,7 +128,7 @@ Data and behaviour:
   - more than two large loaded models (`parameterSize` ≥13B or size ≥8 GiB) → warning naming them;
   - `high` pressure (total loaded bytes ≥70% of system RAM) → warning;
   - Ollama offline → `503 OLLAMA_OFFLINE`, UI shows offline state for this card only.
-- **Roles**: reuse `PUT /api/v1/models/roles`; each role shows label, required capabilities, select of compatible models (keep currently assigned model selectable even if incompatible, flagged), enabled toggle, save per role with success/error message. Assignment warnings derived client-side from installed models vs role requirements (e.g. no tool-capable primary → chat-only mode notice; embedding model with non-1024 dimension not detectable here, so only capability warnings).
+- **Roles**: reuse `PUT /api/v1/models/roles`; role names, labels and required capabilities come from the shared `@fuse/contracts/roles` module (also used by the database repository, Setup and the model/test APIs). Each role shows label, required capabilities, select of compatible models (keep currently assigned model selectable even if incompatible, flagged), an enabled toggle independent of model selection, and save per role sending only `{ role, modelName, enabled }` for that role with role-scoped success/error feedback. An enabled role with an incompatible model is rejected (`422 MODEL_CAPABILITY_MISMATCH`); a disabled role may retain an incompatible assignment. Assignment warnings derived client-side from installed models vs role requirements (e.g. no tool-capable primary → chat-only mode notice; embedding model with non-1024 dimension not detectable here, so only capability warnings).
 - **Test request**: choose a role (or specific installed model); `POST /api/v1/models/test`; show pending state with disabled button, then success latency + sanitized short reply, or error message. Cancel not required if bounded at 15s, but UI must re-enable on completion/error.
 
 Pure logic in `apps/web/src/lib/model-health.ts` for pressure classification and warnings (tested), even though the route also uses it.
@@ -144,16 +144,18 @@ Page renders client `SettingsWorkspace` under `AppShell`, backed by:
     "limits": {
       "workerConcurrency": 2, "maxAgentSteps": 8, "contextTokenBudget": 8000,
       "artifactRetentionDays": 30, "approvalTtlHours": 24,
-      "webPort": 3210, "dbPort": 55432, "ollamaBaseUrl": "http://127.0.0.1:11434"
+      "webPort": 3210, "dbPort": 55432, "ollamaEndpoint": "http://127.0.0.1:11434"
     },
     "roots": [{ "id", "path", "label", "mode", "updatedAt" }],
     "quietHours": { "enabled": false, "start": "22:00", "end": "07:00" },
     "dreamSchedule": { "enabled": false, "intervalHours": 24, "lookbackDays": 7, "batchLimit": 5, ... },
-    "updatedAt": "..."
+    "latestScheduledRun": null,
+    "activeDreamRun": null,
+    "updatedAt": null
   }
   ```
-  Limits and directories come from `loadEnv()`, marked read-only in UI with a hint that changing them requires editing `.env` and restarting.
-- `PATCH /api/v1/settings` — body `{ quietHours?, dreamSchedule? }` (at least one). Validates both payloads with the existing `@fuse/memory` schemas before any write; invalid input rejects the whole request 422 `INVALID_SETTINGS`. Applies all setting upserts and their audit events (`proactivity_quiet_hours_updated`, `memory_dream_schedule_updated`, targetType `app_setting`) inside one `db.$transaction` using the exported setting keys; if either the writes or the audit rows fail, the transaction rolls back and the route returns 503 `SETTINGS_UNAVAILABLE` (no partial update, no silent audit loss). Returns the refreshed aggregate after commit.
+  Limits and directories come from `loadEnv()`, marked read-only in UI with a hint that changing them requires editing `.env` and restarting. `ollamaEndpoint` is a sanitized label containing only the origin (`scheme://host:port`) of `OLLAMA_BASE_URL`; credentials, path, query and fragment are never returned, and malformed or non-HTTP(S) values report `"Configured endpoint"`. Raw Ollama base URLs and environment secrets are never exposed. `updatedAt` is the latest stored `AppSetting.updatedAt` for quiet hours and the dream schedule, or `null` when neither row exists.
+- `PATCH /api/v1/settings` — body `{ quietHours?, dreamSchedule? }` (at least one). Validates both payloads with the existing `@fuse/memory` schemas before any write; invalid input rejects the whole request 422 `INVALID_SETTINGS` (the dedicated quiet-hours and dream-schedule endpoints keep their specific `INVALID_QUIET_HOURS` / `INVALID_DREAM_SCHEDULE` codes). Applies all setting upserts and their audit events (`proactivity_quiet_hours_updated`, `memory_dream_schedule_updated`, targetType `app_setting`) inside one `db.$transaction` using the exported setting keys; if either the writes or the audit rows fail, the transaction rolls back and the route returns 503 `SETTINGS_UNAVAILABLE` (no partial update, no silent audit loss). Returns the refreshed aggregate after commit. If the commit succeeds but reloading the aggregate fails, the route returns 200 `{ saved, warning }` with the committed values and a refresh warning; the UI applies the saved values and shows the warning without replacing the rest of its aggregate state.
 - `GET /api/v1/settings/roots` — lists `listApprovedRoots()` from the database as `{ id, path, label, mode, updatedAt }` sorted by label. No filesystem probing in the web layer.
 - Approved roots section: read-only table (label, path, mode, updated). Link to `/setup` for directory readiness and initialisation. No arbitrary path input (see non-goals).
 - Quiet hours section: enabled checkbox, start/end `<input type="time">`, save via PATCH; client validates HH:mm.
@@ -209,7 +211,7 @@ All routes `runtime = "nodejs"`, `dynamic = "force-dynamic"`, Zod-validated, ori
 | PATCH | `/api/v1/settings` | Update quiet hours and/or dream schedule; setting upserts and audits commit in one transaction |
 | GET | `/api/v1/settings/roots` | Approved roots from database metadata (no filesystem probing) |
 
-Error shape stays `{ error: { code, message } }`. Codes: `OLLAMA_OFFLINE` (503), `MODEL_ROLE_UNASSIGNED` (422), `MODEL_NOT_FOUND` (422), `MODEL_TEST_FAILED` (502), `INVALID_MODEL_TEST` (422), `INVALID_SETTINGS` (422), `INVALID_QUIET_HOURS` (422), `INVALID_DREAM_SCHEDULE` (422), `CROSS_ORIGIN` (403), `SETTINGS_UNAVAILABLE` (503).
+Error shape stays `{ error: { code, message } }`. Codes: `OLLAMA_OFFLINE` (503), `MODEL_ROLE_UNASSIGNED` (422), `MODEL_NOT_FOUND` (422), `MODEL_NOT_TESTABLE` (422), `MODEL_TEST_FAILED` (502), `INVALID_MODEL_TEST` (422), `DATABASE_UNAVAILABLE` (503), `INVALID_ROLES` (422), `ROLE_SAVE_FAILED` (503), `MODEL_CAPABILITY_MISMATCH` (422), `INVALID_SETTINGS` (422), `INVALID_QUIET_HOURS` (422), `INVALID_DREAM_SCHEDULE` (422), `CROSS_ORIGIN` (403), `SETTINGS_UNAVAILABLE` (503). `PUT /api/v1/models/roles` accepts strict `{ roles: [{ role, modelName, enabled }] }` with unique roles, validates enabled assignments against Ollama capabilities, saves and audits the supplied roles, and returns the saved role rows; invalid payloads return `INVALID_ROLES` and capabilities/Ollama failures are sanitized.
 
 `POST /api/v1/models/test` details: accept exactly one of `role` (`primary|fast|memory|embedding|vision`) or `model`; for role, require an enabled role with an assigned model and completion capability; timeout via `AbortSignal.timeout(15_000)`; prompt asks for a single short reply; return `{ ok: true, model, role?, latencyMs, reply }` with reply truncated to 200 chars. Never retry on timeout; errors sanitized without endpoint/config leakage.
 
@@ -226,10 +228,10 @@ TDD: failing test → confirm reason → minimal implementation.
 Unit (Vitest, node):
 - `apps/web/src/lib/theme.test.ts` — preference resolution, parsing, script escaping/safe default.
 - `apps/web/src/lib/command-palette.test.ts` — empty query ordering, case-insensitive match, keyword match, no-match.
-- `apps/web/src/lib/model-health.test.ts` — pressure thresholds, large-model count warnings, warning text determinism.
-- `apps/web/src/lib/contrast.test.ts` — parse `:root` and `[data-theme="light"]` token blocks from `globals.css`; assert defined token completeness and AA contrast for primary, secondary, muted and faint text on background/surface/raised, text/accent, and status tokens on their soft backgrounds. Also assert no raw hex colour exists outside token blocks (migration guard; allow transparent/currentColor/rgba of tokens).
+- `apps/web/src/lib/model-health.test.ts` — pressure thresholds, large-model count warnings, warning text determinism, and installed-model sorting (tool-capable first then name, non-mutating).
+- `apps/web/src/lib/contrast.test.ts` — parse `:root` and `[data-theme="light"]` token blocks from `globals.css`; assert defined token completeness and AA contrast for primary, secondary, muted and faint text on background/surface/raised/inset/hover surfaces, text/accent, and accent/status tokens on their soft backgrounds. Also assert no raw hex colour exists outside token blocks (migration guard; allow transparent/currentColor/rgba of tokens).
 - `packages/ollama/src/*.test.ts` — `parseOllamaPsResponse` valid / missing models / negative size / malformed `expires_at` string; `listRunning` uses `/api/ps` and propagates invalid response.
-- Route tests mocking `@fuse/ollama`, `@fuse/database`, `@fuse/config`, `@fuse/memory`: `/api/v1/models/ps` (ok, offline 503, invalid payload), `/api/v1/models/test` (role ok, model ok, unassigned role 422, missing model 422, origin 403, timeout/failure 502, reply truncation), `/api/v1/settings` GET (aggregate), PATCH (quiet hours only, schedule only, both in one transaction, invalid rejects before transaction, transaction failure 503 with no silent audit loss, origin 403), `/api/v1/settings/roots` GET (database metadata only). Palette unit tests cover filtering; e2e covers Tab/Shift+Tab focus trap.
+- Route tests mocking `@fuse/ollama`, `@fuse/database`, `@fuse/config`, `@fuse/memory`: `/api/v1/models/ps` (ok, offline 503, invalid payload), `/api/v1/models/test` (role ok, model ok, unassigned role 422, incompatible role 422 `MODEL_NOT_TESTABLE`, missing model 422 `MODEL_NOT_FOUND`, invalid payload 422, origin 403, timeout/failure 502, offline 503, reply truncation), `/api/v1/models/roles` (GET stored roles, single-role save/audit, disabled incompatible assignment allowed, enabled incompatible rejected, invalid/duplicate/empty/unknown payload 422, cross-origin 403, sanitized 503), `/api/v1/settings` GET (aggregate with sanitized endpoint and `updatedAt`), PATCH (quiet hours only, schedule only, both in one transaction, invalid rejects before transaction, transaction failure 503 with no silent audit loss, post-commit refresh failure 200 `{ saved, warning }`, origin 403), `/api/v1/settings/roots` GET (database metadata only). Palette unit tests cover filtering; e2e covers Tab/Shift+Tab focus trap.
 - `apps/web/src/lib/navigation.test.ts` — nav includes Models and Settings exactly once.
 
 Integration (real DB, `fuse_test`):

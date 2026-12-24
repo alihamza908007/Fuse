@@ -2,8 +2,17 @@
 
 import AppShell from "./app-shell";
 import { useCallback, useEffect, useState } from "react";
+import {
+  MODEL_ROLE_LABELS,
+  MODEL_ROLE_NAMES,
+  MODEL_ROLE_REQUIRED_CAPABILITIES,
+  supportsRoleCapabilities,
+  type ModelRoleName
+} from "@fuse/contracts/roles";
+import { sortInstalledModels } from "../lib/model-health";
+import { EmptyState, ErrorNotice, LoadingBlock } from "./ui-states";
 
-type RoleName = "primary" | "fast" | "memory" | "embedding" | "vision";
+type RoleName = ModelRoleName;
 type ModelInfo = {
   name: string;
   sizeBytes: number;
@@ -38,45 +47,46 @@ type Status = {
   missingRoles: RoleName[];
 };
 type TestResult = { ok: true; model: string; role?: RoleName; latencyMs: number; reply: string };
+type RoleFeedback = { saving: boolean; notice: string; error: string };
 
-const ROLE_NAMES: RoleName[] = ["primary", "fast", "memory", "embedding", "vision"];
-const TEST_ROLES: RoleName[] = ["primary", "fast", "memory"];
-const ROLE_CAPABILITIES: Record<RoleName, string[]> = {
-  primary: ["completion", "tools"],
-  fast: ["completion"],
-  memory: ["completion"],
-  embedding: ["embedding"],
-  vision: ["vision"]
-};
-const ROLE_LABELS: Record<RoleName, string> = {
-  primary: "Primary agent model",
-  fast: "Fast model",
-  memory: "Memory model",
-  embedding: "Embedding model",
-  vision: "Vision model"
-};
+const TEST_ROLES: RoleName[] = MODEL_ROLE_NAMES.filter((role) =>
+  MODEL_ROLE_REQUIRED_CAPABILITIES[role].includes("completion")
+);
 
 function defaultRoles(): Role[] {
-  return ROLE_NAMES.map((role) => ({
+  return MODEL_ROLE_NAMES.map((role) => ({
     role,
     modelName: null,
     enabled: true,
-    requiredCapabilities: ROLE_CAPABILITIES[role]
+    requiredCapabilities: [...MODEL_ROLE_REQUIRED_CAPABILITIES[role]]
   }));
+}
+
+function emptyRoleFeedback(): Record<RoleName, RoleFeedback> {
+  return Object.fromEntries(
+    MODEL_ROLE_NAMES.map((role) => [role, { saving: false, notice: "", error: "" }])
+  ) as Record<RoleName, RoleFeedback>;
 }
 
 function normalizeRoles(input: unknown): Role[] {
   const loaded = Array.isArray(input) ? (input as Partial<Role>[]) : [];
-  return ROLE_NAMES.map((role) => {
+  return MODEL_ROLE_NAMES.map((role) => {
     const match = loaded.find((item) => item.role === role);
-    if (!match) return { role, modelName: null, enabled: true, requiredCapabilities: ROLE_CAPABILITIES[role] };
+    if (!match) {
+      return {
+        role,
+        modelName: null,
+        enabled: true,
+        requiredCapabilities: [...MODEL_ROLE_REQUIRED_CAPABILITIES[role]]
+      };
+    }
     return {
       role,
       modelName: typeof match.modelName === "string" && match.modelName.length > 0 ? match.modelName : null,
       enabled: Boolean(match.enabled),
       requiredCapabilities: Array.isArray(match.requiredCapabilities)
         ? match.requiredCapabilities.filter((capability): capability is string => typeof capability === "string")
-        : ROLE_CAPABILITIES[role]
+        : [...MODEL_ROLE_REQUIRED_CAPABILITIES[role]]
     };
   });
 }
@@ -114,8 +124,7 @@ export default function ModelManager() {
   const [installedError, setInstalledError] = useState("");
   const [roles, setRoles] = useState<Role[]>(() => defaultRoles());
   const [rolesError, setRolesError] = useState("");
-  const [rolesMessage, setRolesMessage] = useState("");
-  const [rolesSaving, setRolesSaving] = useState(false);
+  const [roleFeedback, setRoleFeedback] = useState<Record<RoleName, RoleFeedback>>(() => emptyRoleFeedback());
   const [running, setRunning] = useState<PsResponse | null>(null);
   const [runningError, setRunningError] = useState("");
   const [status, setStatus] = useState<Status | null>(null);
@@ -132,7 +141,7 @@ export default function ModelManager() {
         setInstalledError(await readErrorMessage(response, "Could not load installed models."));
         return;
       }
-      setInstalled((await response.json()) as ModelInfo[]);
+      setInstalled(sortInstalledModels((await response.json()) as ModelInfo[]));
       setInstalledError("");
     } catch {
       setInstalledError("Could not load installed models.");
@@ -189,37 +198,71 @@ export default function ModelManager() {
     refresh();
   }, [refresh]);
 
-  async function saveRoles() {
-    setRolesSaving(true);
-    setRolesMessage("");
-    setRolesError("");
+  async function saveRole(roleName: RoleName) {
+    const role = roles.find((item) => item.role === roleName);
+    if (!role) return;
+    setRoleFeedback((current) => ({
+      ...current,
+      [roleName]: { saving: true, notice: "", error: "" }
+    }));
     try {
       const response = await fetch("/api/v1/models/roles", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ roles })
+        body: JSON.stringify({
+          roles: [{ role: role.role, modelName: role.modelName, enabled: role.enabled }]
+        })
       });
       const body = await response.json().catch(() => null);
       if (!response.ok) {
         const message = (body as { error?: { message?: unknown } } | null)?.error?.message;
         throw new Error(typeof message === "string" && message.length > 0 ? message : "Could not save model roles.");
       }
-      setRoles(normalizeRoles(body ?? roles));
-      setRolesMessage("Model roles saved.");
+      const saved = normalizeRoles(body).find((item) => item.role === roleName);
+      if (saved) {
+        setRoles((current) =>
+          current.map((item) =>
+            item.role === roleName
+              ? { ...item, modelName: saved.modelName, enabled: saved.enabled }
+              : item
+          )
+        );
+      }
+      setRoleFeedback((current) => ({
+        ...current,
+        [roleName]: { saving: false, notice: `${MODEL_ROLE_LABELS[roleName]} saved.`, error: "" }
+      }));
       void loadStatus();
     } catch (cause) {
-      setRolesError(cause instanceof Error ? cause.message : "Could not save model roles.");
-    } finally {
-      setRolesSaving(false);
+      setRoleFeedback((current) => ({
+        ...current,
+        [roleName]: {
+          saving: false,
+          notice: "",
+          error: cause instanceof Error ? cause.message : "Could not save model roles."
+        }
+      }));
     }
   }
 
+  function clearRoleFeedback(role: RoleName) {
+    setRoleFeedback((current) => {
+      const existing = current[role];
+      if (!existing.notice && !existing.error) return current;
+      return { ...current, [role]: { ...existing, notice: "", error: "" } };
+    });
+  }
+
   function setRoleModel(role: RoleName, modelName: string) {
+    clearRoleFeedback(role);
     setRoles((current) =>
-      current.map((item) =>
-        item.role === role ? { ...item, modelName: modelName || null, enabled: Boolean(modelName) } : item
-      )
+      current.map((item) => (item.role === role ? { ...item, modelName: modelName || null } : item))
     );
+  }
+
+  function setRoleEnabled(role: RoleName, enabled: boolean) {
+    clearRoleFeedback(role);
+    setRoles((current) => current.map((item) => (item.role === role ? { ...item, enabled } : item)));
   }
 
   async function runTest() {
@@ -278,13 +321,8 @@ export default function ModelManager() {
                 <h2 id="connection-heading">Connection</h2>
               </div>
             </div>
-            {status === null && !statusError && <p className="setup-status" role="status">Checking connections…</p>}
-            {statusError && (
-              <div role="alert" className="setup-alert">
-                <p>{statusError}</p>
-                <button type="button" className="subtle-button" onClick={() => void loadStatus()}>Retry connection check</button>
-              </div>
-            )}
+            {status === null && !statusError && <LoadingBlock label="Checking connections…" />}
+            {statusError && <ErrorNotice message={statusError} onRetry={() => void loadStatus()} />}
             {status && (
               <ul className="readiness-list">
                 <li>
@@ -316,13 +354,8 @@ export default function ModelManager() {
                 <span className={`model-badge pressure-${running.pressure}`}>{pressureLabel(running.pressure)}</span>
               )}
             </div>
-            {running === null && !runningError && <p className="setup-status" role="status">Loading running models…</p>}
-            {runningError && (
-              <div role="alert" className="setup-alert">
-                <p>{runningError}</p>
-                <button type="button" className="subtle-button" onClick={() => void loadRunning()}>Retry running models</button>
-              </div>
-            )}
+            {running === null && !runningError && <LoadingBlock label="Loading running models…" />}
+            {runningError && <ErrorNotice message={runningError} onRetry={() => void loadRunning()} />}
             {running && (
               <>
                 <p className="model-summary">
@@ -330,7 +363,7 @@ export default function ModelManager() {
                   {formatSize(running.totalVramBytes)} VRAM · {formatSize(running.systemMemoryBytes)} system memory
                 </p>
                 {running.models.length === 0 ? (
-                  <p className="setup-empty">No models are currently loaded in Ollama.</p>
+                  <EmptyState title="No models are currently loaded in Ollama." />
                 ) : (
                   <ul className="model-list">
                     {running.models.map((model) => (
@@ -367,15 +400,10 @@ export default function ModelManager() {
               </div>
               {installed && <span className="model-count">{installed.length} installed</span>}
             </div>
-            {installed === null && !installedError && <p className="setup-status" role="status">Loading installed models…</p>}
-            {installedError && (
-              <div role="alert" className="setup-alert">
-                <p>{installedError}</p>
-                <button type="button" className="subtle-button" onClick={() => void loadInstalled()}>Retry installed models</button>
-              </div>
-            )}
+            {installed === null && !installedError && <LoadingBlock label="Loading installed models…" />}
+            {installedError && <ErrorNotice message={installedError} onRetry={() => void loadInstalled()} />}
             {installed && installed.length === 0 && (
-              <p className="setup-empty">No models are installed in Ollama.</p>
+              <EmptyState title="No models are installed in Ollama." />
             )}
             {installed && installed.length > 0 && (
               <ul className="model-list">
@@ -418,19 +446,31 @@ export default function ModelManager() {
               </p>
             )}
             {rolesError && <p role="alert" className="setup-alert">{rolesError}</p>}
-            {rolesMessage && <p role="status" className="setup-message">{rolesMessage}</p>}
             <div className="role-grid">
               {roles.map((role) => {
                 const selected = role.modelName ?? "";
+                const feedback = roleFeedback[role.role];
                 const compatible = (installed ?? []).filter((model) =>
-                  role.requiredCapabilities.every((capability) => model.capabilities.includes(capability))
+                  supportsRoleCapabilities(role.role, model.capabilities)
                 );
                 const currentIncompatible = selected !== "" && !compatible.some((model) => model.name === selected);
                 return (
-                  <label className="role-field" key={role.role}>
-                    <span>{ROLE_LABELS[role.role]}</span>
+                  <div className="role-field" key={role.role}>
+                    <div className="role-field-head">
+                      <label htmlFor={`role-${role.role}`}>{MODEL_ROLE_LABELS[role.role]}</label>
+                      <label className="role-enabled">
+                        <input
+                          type="checkbox"
+                          checked={role.enabled}
+                          aria-label={`Enable ${MODEL_ROLE_LABELS[role.role]}`}
+                          onChange={(event) => setRoleEnabled(role.role, event.target.checked)}
+                        />
+                        <span>Enabled</span>
+                      </label>
+                    </div>
                     <select
-                      aria-label={ROLE_LABELS[role.role]}
+                      id={`role-${role.role}`}
+                      aria-label={MODEL_ROLE_LABELS[role.role]}
                       value={selected}
                       onChange={(event) => setRoleModel(role.role, event.target.value)}
                     >
@@ -448,20 +488,29 @@ export default function ModelManager() {
                     <small>
                       {compatible.length > 0
                         ? `${compatible.length} compatible model${compatible.length === 1 ? "" : "s"}`
-                        : `No models with ${role.requiredCapabilities.join(" + ")} capability`}
+                        : `No models with ${MODEL_ROLE_REQUIRED_CAPABILITIES[role.role].join(" + ")} capability`}
                     </small>
-                  </label>
+                    <div className="role-save-row">
+                      <button
+                        type="button"
+                        className="subtle-button"
+                        onClick={() => void saveRole(role.role)}
+                        disabled={feedback.saving}
+                        aria-label={`Save ${MODEL_ROLE_LABELS[role.role]}`}
+                      >
+                        {feedback.saving ? "Saving…" : "Save role"}
+                      </button>
+                      {feedback.notice && (
+                        <span role="status" className="role-feedback role-feedback-ok">{feedback.notice}</span>
+                      )}
+                      {feedback.error && (
+                        <span role="alert" className="role-feedback role-feedback-error">{feedback.error}</span>
+                      )}
+                    </div>
+                  </div>
                 );
               })}
             </div>
-            <button
-              type="button"
-              className="primary-button"
-              onClick={() => void saveRoles()}
-              disabled={rolesSaving}
-            >
-              {rolesSaving ? "Saving…" : "Save model roles"}
-            </button>
           </section>
 
           <section className="model-card" aria-labelledby="test-heading">
@@ -477,7 +526,7 @@ export default function ModelManager() {
                 <optgroup label="Roles">
                   {TEST_ROLES.map((role) => (
                     <option key={`role:${role}`} value={`role:${role}`}>
-                      {ROLE_LABELS[role]}
+                      {MODEL_ROLE_LABELS[role]}
                     </option>
                   ))}
                 </optgroup>

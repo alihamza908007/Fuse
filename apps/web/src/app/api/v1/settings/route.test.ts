@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   upsert: vi.fn(),
   auditCreate: vi.fn(),
   dreamFindFirst: vi.fn(),
+  appSettingFindMany: vi.fn(),
   listApprovedRoots: vi.fn(),
   getQuietHours: vi.fn(),
   getDreamSchedule: vi.fn()
@@ -13,7 +14,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@fuse/database", () => ({
   db: {
     $transaction: mocks.transaction,
-    dreamRun: { findFirst: mocks.dreamFindFirst }
+    dreamRun: { findFirst: mocks.dreamFindFirst },
+    appSetting: { findMany: mocks.appSettingFindMany }
   },
   listApprovedRoots: mocks.listApprovedRoots
 }));
@@ -40,7 +42,7 @@ vi.mock("@fuse/config", () => ({
     FUSE_APPROVAL_TTL_HOURS: 24,
     FUSE_WEB_PORT: 3210,
     FUSE_DB_PORT: 55432,
-    OLLAMA_BASE_URL: "http://127.0.0.1:11434"
+    OLLAMA_BASE_URL: "http://user:secret@127.0.0.1:11434/private?token=leak"
   })
 }));
 
@@ -64,6 +66,7 @@ describe("/api/v1/settings", () => {
     mocks.upsert.mockReset();
     mocks.auditCreate.mockReset();
     mocks.dreamFindFirst.mockReset();
+    mocks.appSettingFindMany.mockReset();
     mocks.listApprovedRoots.mockReset();
     mocks.getQuietHours.mockReset();
     mocks.getDreamSchedule.mockReset();
@@ -77,6 +80,7 @@ describe("/api/v1/settings", () => {
     mocks.upsert.mockResolvedValue({});
     mocks.auditCreate.mockResolvedValue({});
     mocks.dreamFindFirst.mockResolvedValue(null);
+    mocks.appSettingFindMany.mockResolvedValue([{ updatedAt: new Date("2026-12-21T01:02:03.000Z") }]);
     mocks.listApprovedRoots.mockResolvedValue([
       {
         id: "root-1",
@@ -104,8 +108,13 @@ describe("/api/v1/settings", () => {
       approvalTtlHours: 24,
       webPort: 3210,
       dbPort: 55432,
-      ollamaBaseUrl: "http://127.0.0.1:11434"
+      ollamaEndpoint: "http://127.0.0.1:11434"
     });
+    expect(body.limits).not.toHaveProperty("ollamaBaseUrl");
+    expect(JSON.stringify(body)).not.toContain("secret");
+    expect(JSON.stringify(body)).not.toContain("private");
+    expect(JSON.stringify(body)).not.toContain("token");
+    expect(body.updatedAt).toBe("2026-12-21T01:02:03.000Z");
     expect(body.roots).toEqual([
       { id: "root-1", path: "/data", label: "Data", mode: "READ_ONLY", updatedAt: "2026-12-21T00:00:00.000Z" }
     ]);
@@ -223,5 +232,20 @@ describe("/api/v1/settings", () => {
     expect(await response.json()).toEqual({
       error: { code: "SETTINGS_UNAVAILABLE", message: "Settings are temporarily unavailable." }
     });
+  });
+
+  it("returns 200 with saved values and a warning when post-commit refresh fails", async () => {
+    mocks.appSettingFindMany.mockRejectedValueOnce(new Error("read failed"));
+    const response = await PATCH(patchRequest({ quietHours: QUIET_HOURS }));
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body).toEqual({
+      saved: { quietHours: QUIET_HOURS },
+      warning: "Settings were saved, but the latest settings could not be reloaded. Refresh before making further changes."
+    });
+    expect(body.saved).not.toHaveProperty("dreamSchedule");
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    expect(mocks.upsert).toHaveBeenCalledTimes(1);
+    expect(mocks.auditCreate).toHaveBeenCalledTimes(1);
   });
 });

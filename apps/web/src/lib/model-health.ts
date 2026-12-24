@@ -37,3 +37,12 @@ export function buildModelWarnings(
   }
   return warnings;
 }
+
+export function sortInstalledModels<T extends { name: string; capabilities: string[] }>(models: readonly T[]): T[] {
+  return [...models].sort((left, right) => {
+    const leftTools = left.capabilities.includes("tools") ? 0 : 1;
+    const rightTools = right.capabilities.includes("tools") ? 0 : 1;
+    if (leftTools !== rightTools) return leftTools - rightTools;
+    return left.name.localeCompare(right.name);
+  });
+}

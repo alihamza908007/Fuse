@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "../../packages/database/src";
 import { createNotification, deliverDueNotifications } from "../../apps/worker/src/notification-delivery";
 import { isMacOsAdapterEnabled } from "../../apps/worker/src/mac-osa-adapter";
-import { isQuietHoursActive, setProactivityQuietHours } from "../../packages/memory/src/schedule";
+import { isQuietHoursActive, PROACTIVITY_QUIET_HOURS_KEY, setProactivityQuietHours } from "../../packages/memory/src/schedule";
 import { GET as getNotifications, PUT as putNotification } from "../../apps/web/src/app/api/v1/proactivity/notifications/route";
 import { GET as getQuietHours, PUT as putQuietHours } from "../../apps/web/src/app/api/v1/proactivity/quiet-hours/route";
 
@@ -20,10 +20,16 @@ describe("proactivity notifications", () => {
   beforeEach(async () => {
     await db.proactivityNotification.deleteMany();
     await db.appSetting.deleteMany();
+    await db.auditEvent.deleteMany({ where: { targetType: "app_setting", targetId: PROACTIVITY_QUIET_HOURS_KEY } });
     vi.unstubAllEnvs();
   });
 
-  afterAll(async () => { await db.$disconnect(); });
+  afterAll(async () => {
+    await db.proactivityNotification.deleteMany();
+    await db.appSetting.deleteMany({ where: { key: PROACTIVITY_QUIET_HOURS_KEY } });
+    await db.auditEvent.deleteMany({ where: { targetType: "app_setting", targetId: PROACTIVITY_QUIET_HOURS_KEY } });
+    await db.$disconnect();
+  });
 
   it("dedupes repeated notifications on dedupeKey", async () => {
     const payload = { dedupeKey: "task:123:notify", severity: "WARNING" as const, title: "Retry", message: "The task is retrying." };

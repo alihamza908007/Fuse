@@ -136,6 +136,25 @@ describe("OllamaClient", () => {
     await expect(client.listRunning()).rejects.toThrow(/invalid response/i);
   });
 
+  it("accepts low RFC3339 years and numeric zone offsets in /api/ps", async () => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({
+      models: [
+        { name: "zero-time:latest", size: 1, expires_at: "0001-01-01T00:00:00Z" },
+        { name: "epoch-zero:latest", size: 1, expires_at: "0000-01-01T00:00:00Z" },
+        { name: "offset-plus:latest", size: 1, expires_at: "2026-12-21T12:00:00+02:00" },
+        { name: "offset-minus:latest", size: 1, expires_at: "2026-12-21T12:00:00-05:00" }
+      ]
+    }), { status: 200 }));
+    const client = new OllamaClient({ baseUrl: "http://127.0.0.1:11434", fetchImpl });
+    const running = await client.listRunning();
+    expect(running.map((model) => model.expiresAt)).toEqual([
+      "0001-01-01T00:00:00.000Z",
+      "0000-01-01T00:00:00.000Z",
+      "2026-12-21T10:00:00.000Z",
+      "2026-12-21T17:00:00.000Z"
+    ]);
+  });
+
   it("maps missing /api/ps fields to null and numeric expiry to ISO", async () => {
     const fetchImpl = vi.fn(async () => new Response(JSON.stringify({
       models: [
