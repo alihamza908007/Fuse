@@ -1,11 +1,15 @@
 import { z } from "zod";
-import { listApprovedRoots, recordAuditEvent, upsertApprovedRoot } from "@fuse/database";
+import { createApprovedRootWithAudit } from "@fuse/database";
 import { ApprovedRootError, resolveApprovedRootPath } from "../../../../../lib/approved-roots";
 import { isSameOriginMutation } from "../../../../../lib/local-origin";
 import { buildApprovedRoots } from "../../../../../lib/settings";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+function isUniqueConstraintError(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "P2002";
+}
 
 const Input = z
   .object({
@@ -56,24 +60,10 @@ export async function POST(request: Request) {
   }
 
   try {
-    const roots = await listApprovedRoots();
-    if (roots.some((root) => root.path === canonicalPath)) {
-      return Response.json(
-        { error: { code: "ROOT_EXISTS", message: "An approved root already exists for that directory." } },
-        { status: 409 }
-      );
-    }
-    const saved = await upsertApprovedRoot({
+    const saved = await createApprovedRootWithAudit({
       path: canonicalPath,
       label: input.data.label,
       mode: input.data.mode
-    });
-    await recordAuditEvent({
-      actor: "user",
-      action: "approved_root_created",
-      targetType: "approved_root",
-      targetId: saved.id,
-      metadata: { path: saved.path, label: saved.label, mode: saved.mode }
     });
     return Response.json(
       {
@@ -85,7 +75,13 @@ export async function POST(request: Request) {
       },
       { status: 201 }
     );
-  } catch {
+  } catch (error) {
+    if (isUniqueConstraintError(error)) {
+      return Response.json(
+        { error: { code: "ROOT_EXISTS", message: "An approved root already exists for that directory." } },
+        { status: 409 }
+      );
+    }
     return Response.json(
       { error: { code: "ROOT_SAVE_FAILED", message: "Could not save the approved root." } },
       { status: 503 }

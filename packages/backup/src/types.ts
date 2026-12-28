@@ -74,7 +74,7 @@ export type BackupCommandEnv = Record<string, string | undefined>;
 export type BackupCommandRunner = (
   command: string,
   args: string[],
-  options?: { env?: BackupCommandEnv; cwd?: string }
+  options?: { env?: BackupCommandEnv; cwd?: string; stdinFile?: string; stdoutFile?: string }
 ) => Promise<{ stdout: string; stderr: string }>;
 
 export interface CreateBackupOptions {
@@ -116,4 +116,10 @@ export interface RestoreDatabaseResult {
   databaseName: "fuse_restore";
   switched: boolean;
   restartRequired: boolean;
+}
+
+export interface RollbackRestoredFilesOptions {
+  memoryRoot: string;
+  workspaceRoot: string;
+  restoreWorkspace: boolean;
 }

@@ -80,6 +80,28 @@ export async function upsertApprovedRoot(input: {
   return saved;
 }
 
+export async function createApprovedRootWithAudit(input: {
+  path: string;
+  label: string;
+  mode: "READ_ONLY" | "READ_WRITE" | "ARTIFACT_WRITE";
+}): Promise<ApprovedRoot> {
+  return db.$transaction(async (tx) => {
+    const saved = await tx.approvedRoot.create({
+      data: { path: input.path, label: input.label, mode: input.mode }
+    });
+    await tx.auditEvent.create({
+      data: {
+        actor: "user",
+        action: "approved_root_created",
+        targetType: "approved_root",
+        targetId: saved.id,
+        metadata: { path: saved.path, label: saved.label, mode: saved.mode }
+      }
+    });
+    return saved;
+  });
+}
+
 export async function recordAuditEvent(input: {
   actor: string;
   action: string;

@@ -41,7 +41,7 @@ export async function POST(request: Request) {
         totalBytes: summary.totalBytes,
         latestMigration: summary.latestMigration
       }
-    });
+    }).catch(() => undefined);
     return Response.json(summary, { status: 201 });
   } catch (error) {
     if (error instanceof BackupError && (error.code === "BACKUP_INVALID" || error.code === "BACKUP_PATH_UNSAFE")) {

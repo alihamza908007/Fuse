@@ -29,6 +29,7 @@ export type {
 export { checkDatabase } from "./health";
 export { createPrismaClient, db } from "./client";
 export {
+  createApprovedRootWithAudit,
   getWorkerHeartbeat,
   listApprovedRoots,
   listModelRoles,

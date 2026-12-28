@@ -117,6 +117,10 @@ export default function SettingsWorkspace() {
   const [restoreSaving, setRestoreSaving] = useState(false);
   const [restoreNotice, setRestoreNotice] = useState("");
   const [restoreError, setRestoreError] = useState("");
+  const [restorePaths, setRestorePaths] = useState<{ memory: string | null; workspace: string | null }>({
+    memory: null,
+    workspace: null
+  });
 
   const applySettings = useCallback((next: Settings, forms: { quiet?: boolean; dream?: boolean } = { quiet: true, dream: true }) => {
     setSettings(next);
@@ -295,6 +299,7 @@ export default function SettingsWorkspace() {
     event.preventDefault();
     setRestoreNotice("");
     setRestoreError("");
+    setRestorePaths({ memory: null, workspace: null });
     if (!selectedBackupId) {
       setRestoreError("Select a backup to restore.");
       return;
@@ -327,6 +332,7 @@ export default function SettingsWorkspace() {
           ? "Restore completed. Restart Fuse to use the restored database connection."
           : "Restore completed."
       );
+      setRestorePaths(result.preRestorePaths);
       setRestoreForm((current) => ({ ...current, confirmation: "" }));
       await Promise.all([load(), loadBackups()]);
     } catch (cause) {
@@ -608,6 +614,16 @@ export default function SettingsWorkspace() {
                   </p>
                   {restoreNotice && <p role="status" className="setup-message">{restoreNotice}</p>}
                   {restoreError && <p role="alert" className="setup-alert">{restoreError}</p>}
+                  {restorePaths.memory && (
+                    <p role="status" className="settings-note">
+                      Previous memory retained at <code>{restorePaths.memory}</code>
+                    </p>
+                  )}
+                  {restorePaths.workspace && (
+                    <p role="status" className="settings-note">
+                      Previous workspace retained at <code>{restorePaths.workspace}</code>
+                    </p>
+                  )}
                 </form>
               )}
               <p className="settings-note">System backups are stored under <code>backups/system</code> in the configured memory folder.</p>

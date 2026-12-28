@@ -1,8 +1,10 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { constants as fsConstants, createReadStream, createWriteStream } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import {
   BACKUP_DATABASE_FILE,
@@ -20,6 +22,7 @@ import {
   type RestoreDatabaseResult,
   type RestoreFilesOptions,
   type RestoreFilesResult,
+  type RollbackRestoredFilesOptions,
   type VerifyBackupOptions
 } from "./types";
 
@@ -33,13 +36,75 @@ function errnoCode(error: unknown): string | undefined {
   return (error as NodeJS.ErrnoException | null)?.code;
 }
 
+const MAX_COMMAND_OUTPUT = 50 * 1024 * 1024;
+
 /** Default command runner. Credentials and secrets belong in options.env, never argv. */
 export const defaultCommandRunner: BackupCommandRunner = async (command, args, options = {}) => {
   try {
+    if (options.stdinFile || options.stdoutFile) {
+      return await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
+        const child = spawn(command, args, {
+          cwd: options.cwd,
+          env: { ...process.env, ...options.env },
+          stdio: [options.stdinFile ? "pipe" : "ignore", "pipe", "pipe"]
+        });
+        let settled = false;
+        let input: ReturnType<typeof createReadStream> | null = null;
+        let output: ReturnType<typeof createWriteStream> | null = null;
+        let stdout = "";
+        let stderr = "";
+        const fail = () => {
+          if (settled) return;
+          settled = true;
+          input?.destroy();
+          output?.destroy();
+          child.kill();
+          reject(new Error(`Command failed: ${command}`));
+        };
+        child.stdout!.on("data", (chunk: Buffer) => {
+          if (!options.stdoutFile && stdout.length < MAX_COMMAND_OUTPUT) stdout += chunk.toString();
+        });
+        child.stderr!.on("data", (chunk: Buffer) => {
+          if (stderr.length < MAX_COMMAND_OUTPUT) stderr += chunk.toString();
+        });
+        if (options.stdoutFile) {
+          output = createWriteStream(options.stdoutFile, { flags: "wx" });
+          output.on("error", fail);
+          child.stdout!.pipe(output);
+        }
+        if (options.stdinFile) {
+          input = createReadStream(options.stdinFile);
+          child.stdin?.on("error", () => {
+            // The close/error handlers report the failed command.
+          });
+          input.on("error", fail);
+          input.pipe(child.stdin!);
+        }
+        child.on("error", fail);
+        child.on("close", (code) => {
+          if (settled) return;
+          if (code !== 0) {
+            fail();
+            return;
+          }
+          const done = () => {
+            if (settled) return;
+            settled = true;
+            resolve({ stdout, stderr });
+          };
+          if (output && !output.writableFinished) {
+            output.once("finish", done);
+            output.once("error", fail);
+          } else {
+            done();
+          }
+        });
+      });
+    }
     const result = await execFileAsync(command, args, {
       cwd: options.cwd,
       env: { ...process.env, ...options.env },
-      maxBuffer: 50 * 1024 * 1024
+      maxBuffer: MAX_COMMAND_OUTPUT
     });
     return { stdout: String(result.stdout ?? ""), stderr: String(result.stderr ?? "") };
   } catch {
@@ -84,6 +149,10 @@ function isStrictlyInside(parent: string, child: string): boolean {
   return child.startsWith(parent + path.sep);
 }
 
+function isSameOrInside(parent: string, child: string): boolean {
+  return child === parent || isStrictlyInside(parent, child);
+}
+
 async function sha256File(filePath: string): Promise<{ sha256: string; size: number }> {
   const hash = createHash("sha256");
   let size = 0;
@@ -105,6 +174,87 @@ function backupFilePath(backupDir: string, scope: BackupScope, relativePath: str
     return path.join(backupDir, relativePath);
   }
   return path.join(backupDir, scope, ...relativePath.split("/"));
+}
+
+/**
+ * Resolves a manifest file path after checking every component beneath the
+ * backup scope root, rejecting symlinked directories as well as symlinked files.
+ */
+async function resolveSafeBackupFile(
+  resolvedDir: string,
+  scope: BackupScope,
+  relativePath: string
+): Promise<string> {
+  const allowedRoot = scope === "database" ? resolvedDir : path.join(resolvedDir, scope);
+  if (scope !== "database") {
+    let rootInfo;
+    try {
+      rootInfo = await fs.lstat(allowedRoot);
+    } catch {
+      throw new BackupError("BACKUP_INVALID", "A file listed in the backup manifest is missing.");
+    }
+    if (rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) {
+      throw new BackupError("BACKUP_PATH_UNSAFE", "Backup scope directories must be regular directories.");
+    }
+  }
+
+  const segments = relativePath.split("/");
+  let current = allowedRoot;
+  for (let index = 0; index < segments.length; index += 1) {
+    current = path.join(current, segments[index]!);
+    let info;
+    try {
+      info = await fs.lstat(current);
+    } catch {
+      throw new BackupError("BACKUP_INVALID", "A file listed in the backup manifest is missing.");
+    }
+    if (info.isSymbolicLink()) {
+      throw new BackupError("BACKUP_PATH_UNSAFE", "Backup paths must not traverse symbolic links.");
+    }
+    if (index < segments.length - 1) {
+      if (!info.isDirectory()) {
+        throw new BackupError("BACKUP_INVALID", "A backup file parent is not a directory.");
+      }
+      continue;
+    }
+    if (!info.isFile()) {
+      throw new BackupError("BACKUP_PATH_UNSAFE", "Backup files must be regular files.");
+    }
+  }
+
+  let real: string;
+  try {
+    real = await fs.realpath(current);
+  } catch {
+    throw new BackupError("BACKUP_INVALID", "A file listed in the backup manifest is missing.");
+  }
+  if (!isStrictlyInside(allowedRoot, path.resolve(backupFilePath(resolvedDir, scope, relativePath))) || real !== path.resolve(current)) {
+    throw new BackupError("BACKUP_PATH_UNSAFE", "Backup file resolves outside its backup directory.");
+  }
+  return real;
+}
+
+async function copyFileVerified(sourcePath: string, destinationPath: string, entry: BackupFileEntry): Promise<void> {
+  const hash = createHash("sha256");
+  let size = 0;
+  const sourceHandle = await fs.open(sourcePath, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+  try {
+    const source = sourceHandle.createReadStream();
+    const destination = createWriteStream(destinationPath, { flags: "wx" });
+    const meter = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        size += chunk.length;
+        hash.update(chunk);
+        callback(null, chunk);
+      }
+    });
+    await pipeline(source, meter, destination);
+  } finally {
+    await sourceHandle.close().catch(() => {});
+  }
+  if (size !== entry.size || hash.digest("hex") !== entry.sha256) {
+    throw new BackupError("BACKUP_HASH_MISMATCH", "A backup file does not match its manifest hash.");
+  }
 }
 
 function summaryFromManifest(manifest: BackupManifest, backupDir: string): BackupSummary {
@@ -193,16 +343,8 @@ async function verifyManifestFiles(manifest: BackupManifest, resolvedDir: string
     if (!isStrictlyInside(allowedRoot, resolvedPhysical)) {
       throw new BackupError("BACKUP_PATH_UNSAFE", "Backup file resolves outside its backup directory.");
     }
-    let info;
-    try {
-      info = await fs.lstat(resolvedPhysical);
-    } catch {
-      throw new BackupError("BACKUP_INVALID", "A file listed in the backup manifest is missing.");
-    }
-    if (info.isSymbolicLink() || !info.isFile()) {
-      throw new BackupError("BACKUP_PATH_UNSAFE", "Backup files must be regular files.");
-    }
-    const hashed = await sha256File(resolvedPhysical);
+    const safePath = await resolveSafeBackupFile(resolvedDir, entry.scope, entry.path);
+    const hashed = await sha256File(safePath);
     if (hashed.size !== entry.size || hashed.sha256 !== entry.sha256) {
       throw new BackupError("BACKUP_HASH_MISMATCH", "A backup file does not match its manifest hash.");
     }
@@ -292,6 +434,12 @@ export async function createBackup(options: CreateBackupOptions): Promise<Backup
   if (!allowedRoots.some((allowedRoot) => isStrictlyInside(allowedRoot, destinationRoot))) {
     throw new BackupError("BACKUP_PATH_UNSAFE", "Backup destination must be inside the memory or an approved root.");
   }
+  if (
+    workspaceRoot &&
+    (isSameOrInside(workspaceRoot, destinationRoot) || isSameOrInside(destinationRoot, workspaceRoot))
+  ) {
+    throw new BackupError("BACKUP_PATH_UNSAFE", "Backup destination must not overlap the workspace root.");
+  }
 
   const backupDir = path.join(destinationRoot, backupId);
   if (!isStrictlyInside(destinationRoot, backupDir)) {
@@ -311,7 +459,8 @@ export async function createBackup(options: CreateBackupOptions): Promise<Backup
     const memorySkip = new Set<string>([path.join(memoryRoot, "backups", "system"), destinationRoot]);
     await copyTreeWithManifest(memoryRoot, path.join(backupDir, "memory"), "memory", entries, memorySkip);
     if (workspaceRoot) {
-      await copyTreeWithManifest(workspaceRoot, path.join(backupDir, "workspace"), "workspace", entries, new Set());
+      const workspaceSkip = new Set<string>([path.join(memoryRoot, "backups", "system"), destinationRoot]);
+      await copyTreeWithManifest(workspaceRoot, path.join(backupDir, "workspace"), "workspace", entries, workspaceSkip);
     }
 
     const databaseDestination = path.join(backupDir, BACKUP_DATABASE_FILE);
@@ -467,10 +616,10 @@ async function populateStaging(
 ): Promise<void> {
   for (const entry of manifest.files) {
     if (entry.scope !== scope) continue;
-    const source = backupFilePath(resolvedBackupDir, entry.scope, entry.path);
+    const source = await resolveSafeBackupFile(resolvedBackupDir, entry.scope, entry.path);
     const destination = path.join(stagingRoot, ...entry.path.split("/"));
     await fs.mkdir(path.dirname(destination), { recursive: true });
-    await fs.copyFile(source, destination);
+    await copyFileVerified(source, destination, entry);
   }
 }
 
@@ -536,8 +685,8 @@ export async function restoreFiles(backupDir: string, options: RestoreFilesOptio
     throw new BackupError("BACKUP_INVALID", "This backup does not include workspace files.");
   }
 
-  const memoryRoot = path.resolve(options.memoryRoot);
-  const workspaceRoot = path.resolve(options.workspaceRoot);
+  const memoryRoot = await canonicalizeNearestExisting(options.memoryRoot);
+  const workspaceRoot = await canonicalizeNearestExisting(options.workspaceRoot);
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const memoryStaging = await uniqueSiblingPath(memoryRoot, `restore-staging-${stamp}`);
   const workspaceStaging = options.restoreWorkspace
@@ -597,6 +746,41 @@ export async function restoreFiles(backupDir: string, options: RestoreFilesOptio
   }
 }
 
+export async function rollbackRestoredFiles(
+  result: RestoreFilesResult,
+  options: RollbackRestoredFilesOptions
+): Promise<void> {
+  const memoryRoot = await canonicalizeNearestExisting(options.memoryRoot);
+  const workspaceRoot = await canonicalizeNearestExisting(options.workspaceRoot);
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+
+  async function revert(root: string, preRestorePath: string | null): Promise<void> {
+    if (preRestorePath) {
+      if (!(await pathExists(preRestorePath))) {
+        throw new BackupError("RESTORE_FAILED", "The retained pre-restore directory is unavailable.");
+      }
+      if (await pathExists(root)) {
+        const failedPath = await uniqueSiblingPath(root, `restore-failed-${stamp}`);
+        await fs.rename(root, failedPath);
+        try {
+          await fs.rename(preRestorePath, root);
+        } finally {
+          await fs.rm(failedPath, { recursive: true, force: true }).catch(() => {});
+        }
+      } else {
+        await fs.rename(preRestorePath, root);
+      }
+      return;
+    }
+    await fs.rm(root, { recursive: true, force: true }).catch(() => {});
+  }
+
+  await revert(memoryRoot, result.memoryPreRestorePath);
+  if (options.restoreWorkspace) {
+    await revert(workspaceRoot, result.workspacePreRestorePath);
+  }
+}
+
 export interface ParsedPostgresConnection {
   host: string;
   port: string;
@@ -634,7 +818,7 @@ export function parsePostgresConnection(databaseUrl: string): ParsedPostgresConn
   return { host, port, user, password, database };
 }
 
-async function findRepoRoot(start = process.cwd()): Promise<string> {
+export async function findRepoRoot(start = process.cwd()): Promise<string> {
   let current = path.resolve(start);
   while (true) {
     try {
@@ -652,28 +836,58 @@ async function updateEnvDatabaseUrl(envFilePath: string, databaseUrl: string): P
   const tempPath = path.join(path.dirname(envFilePath), `.env.tmp-${randomBytes(6).toString("hex")}`);
   try {
     const content = await fs.readFile(envFilePath, "utf8");
-    const lines = content.split("\n");
+    const newline = content.includes("\r\n") ? "\r\n" : "\n";
+    const hasTrailingNewline = content.endsWith("\n");
+    const lines = content.split(/\r?\n/);
+    if (hasTrailingNewline) lines.pop();
     let replaced = false;
     const nextLines = lines.map((line) => {
-      if (!replaced && /^DATABASE_URL=/.test(line)) {
-        replaced = true;
-        return `DATABASE_URL=${databaseUrl}`;
-      }
-      return line;
+      const match = /^(\s*(?:export\s+)?)["']?DATABASE_URL["']?\s*=/.exec(line);
+      if (!match) return line;
+      replaced = true;
+      return `${match[1]}DATABASE_URL=${databaseUrl}`;
     });
     if (!replaced) {
-      if (nextLines.length > 0 && nextLines[nextLines.length - 1] === "") {
-        nextLines.splice(nextLines.length - 1, 0, `DATABASE_URL=${databaseUrl}`);
-      } else {
-        nextLines.push(`DATABASE_URL=${databaseUrl}`);
-      }
+      nextLines.push(`DATABASE_URL=${databaseUrl}`);
     }
     const info = await fs.stat(envFilePath).catch(() => null);
-    await fs.writeFile(tempPath, nextLines.join("\n"), info ? { mode: info.mode & 0o777 } : undefined);
+    const nextContent = nextLines.join(newline) + (hasTrailingNewline ? newline : "");
+    await fs.writeFile(tempPath, nextContent, info ? { mode: info.mode & 0o777 } : undefined);
     await fs.rename(tempPath, envFilePath);
   } catch {
     await fs.rm(tempPath, { force: true }).catch(() => {});
     throw new BackupError("ENV_UPDATE_FAILED", "Could not update the database connection in .env.");
+  }
+}
+
+export async function assertRestoreTargetAvailable(
+  options: Pick<RestoreDatabaseOptions, "env" | "runCommand">
+): Promise<void> {
+  const connection = parsePostgresConnection(options.env.DATABASE_URL);
+  const runCommand = options.runCommand ?? defaultCommandRunner;
+  const pgEnv: Record<string, string | undefined> = { PGPASSWORD: connection.password };
+  const maintenanceArgs = [
+    "-h",
+    connection.host,
+    "-p",
+    connection.port,
+    "-U",
+    connection.user,
+    "-d",
+    "postgres"
+  ];
+  try {
+    const existing = await runCommand(
+      "psql",
+      [...maintenanceArgs, "-tAc", `SELECT 1 FROM pg_database WHERE datname = '${RESTORE_DATABASE_NAME}'`],
+      { env: pgEnv }
+    );
+    if (existing.stdout.trim() === "1") {
+      throw new BackupError("RESTORE_TARGET_EXISTS", "The restore database already exists.");
+    }
+  } catch (error) {
+    if (error instanceof BackupError) throw error;
+    throw new BackupError("RESTORE_FAILED", "Could not check the restore database target.");
   }
 }
 
@@ -695,29 +909,36 @@ export async function restoreDatabase(
   const maintenanceArgs = [...connectionArgs, "-d", "postgres"];
   const dumpFile = path.join(resolvedDir, BACKUP_DATABASE_FILE);
   const repoRoot = await findRepoRoot();
+  const switched = Boolean(options.switchConnection);
+  const envFilePath = options.envFilePath ?? path.join(repoRoot, ".env");
+
+  if (switched) {
+    try {
+      await fs.access(envFilePath, fsConstants.R_OK | fsConstants.W_OK);
+      await fs.access(path.dirname(envFilePath), fsConstants.W_OK);
+    } catch {
+      throw new BackupError("ENV_UPDATE_FAILED", "Could not update the database connection in .env.");
+    }
+  }
 
   let created = false;
   try {
-    const existing = await runCommand(
-      "psql",
-      [...maintenanceArgs, "-tAc", `SELECT 1 FROM pg_database WHERE datname = '${RESTORE_DATABASE_NAME}'`],
-      { env: pgEnv }
-    );
-    if (existing.stdout.trim() === "1") {
-      throw new BackupError("RESTORE_TARGET_EXISTS", "The restore database already exists.");
-    }
+    await assertRestoreTargetAvailable({ env: options.env, runCommand });
     await runCommand("createdb", [...connectionArgs, RESTORE_DATABASE_NAME], { env: pgEnv });
     created = true;
     await runCommand(
       "psql",
-      [...connectionArgs, "-d", RESTORE_DATABASE_NAME, "--set", "ON_ERROR_STOP=1", "-f", dumpFile],
-      { env: pgEnv }
+      [...connectionArgs, "-d", RESTORE_DATABASE_NAME, "--set", "ON_ERROR_STOP=1"],
+      { env: pgEnv, stdinFile: dumpFile }
     );
     await runCommand(
       "pnpm",
       ["--dir", repoRoot, "--filter", "@fuse/database", "exec", "prisma", "migrate", "deploy"],
       { env: { DATABASE_URL: restoredDatabaseUrl }, cwd: repoRoot }
     );
+    if (switched) {
+      await updateEnvDatabaseUrl(envFilePath, restoredDatabaseUrl);
+    }
   } catch (error) {
     if (created) {
       await runCommand("psql", [...maintenanceArgs, "-c", `DROP DATABASE IF EXISTS "${RESTORE_DATABASE_NAME}"`], {
@@ -728,10 +949,5 @@ export async function restoreDatabase(
     throw new BackupError("RESTORE_FAILED", "Could not restore the database from the backup.");
   }
 
-  const switched = Boolean(options.switchConnection);
-  if (switched) {
-    const envFilePath = options.envFilePath ?? path.join(await findRepoRoot(), ".env");
-    await updateEnvDatabaseUrl(envFilePath, restoredDatabaseUrl);
-  }
   return { databaseName: RESTORE_DATABASE_NAME, switched, restartRequired: switched };
 }

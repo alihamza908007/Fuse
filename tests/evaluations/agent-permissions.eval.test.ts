@@ -44,6 +44,7 @@ describe("agent permission evaluation", () => {
   let approvedRootId = "";
 
   beforeEach(async () => {
+    await db.memoryRetrievalLog.deleteMany({ where: { runId: RUN_ID } });
     base = await fs.mkdtemp(path.join(os.tmpdir(), "fuse-agent-eval-"));
     memoryRoot = path.join(base, "memory");
     workspaceRoot = path.join(base, "workspace");
@@ -63,6 +64,7 @@ describe("agent permission evaluation", () => {
 
   afterEach(async () => {
     vi.unstubAllEnvs();
+    await db.memoryRetrievalLog.deleteMany({ where: { runId: RUN_ID } });
     await db.auditEvent.deleteMany({
       where: {
         actor: "agent",

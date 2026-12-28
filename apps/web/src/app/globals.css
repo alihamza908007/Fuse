@@ -962,7 +962,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .settings-table tbody tr:first-child td { border-top: 0; }
 .settings-note { margin: 10px 0 0; color: var(--text-muted); font-size: 11px; line-height: 1.6; }
 .settings-card > .settings-note:not(:last-child) { margin-bottom: 12px; }
-.settings-note code { color: var(--text-secondary); font: 10px var(--font-mono); }
+.settings-note code { color: var(--text-secondary); font: 10px var(--font-mono); overflow-wrap: anywhere; }
 .settings-note a { color: var(--accent-hover); }
 .settings-form { display: grid; gap: 12px; }
 .settings-check { display: flex; align-items: center; gap: 8px; color: var(--text-secondary); font-size: 12px; cursor: pointer; }

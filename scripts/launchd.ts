@@ -20,6 +20,16 @@ export interface LaunchdArgs {
 }
 
 const DEFAULT_LABEL = "com.fuse.worker";
+const LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const MAX_LABEL_LENGTH = 120;
+
+function resolveLabel(config: LaunchdConfig): string {
+  const label = config.label ?? DEFAULT_LABEL;
+  if (label.length > MAX_LABEL_LENGTH || !LABEL_PATTERN.test(label)) {
+    throw new Error("Launchd label is invalid.");
+  }
+  return label;
+}
 
 function escapeXml(value: string): string {
   return value
@@ -53,7 +63,7 @@ function defaultPathEnv(nodePath: string, pnpmPath: string): string {
  * The plist only starts the worker; it does not start Docker or the web app.
  */
 export function renderWorkerPlist(config: LaunchdConfig): string {
-  const label = config.label ?? DEFAULT_LABEL;
+  const label = resolveLabel(config);
   const command = `cd ${shellQuote(config.repoRoot)} && exec ${shellQuote(config.pnpmPath)} dev:worker`;
   const pathEnv = config.pathEnv ?? defaultPathEnv(config.nodePath, config.pnpmPath);
   const stdoutPath = path.join(config.logDir, "fuse-worker.out.log");
@@ -149,7 +159,7 @@ export async function runLaunchdCli(argv: string[], deps: LaunchdCliDeps = {}): 
     pathEnv: process.env.PATH
   };
   const stdout = deps.stdout ?? ((message: string) => console.log(message));
-  const label = config.label ?? DEFAULT_LABEL;
+  const label = resolveLabel(config);
   const plistPath = path.join(homeDir, "Library", "LaunchAgents", `${label}.plist`);
   const result: LaunchdCliResult = { loaded: false };
 

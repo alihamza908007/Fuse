@@ -23,17 +23,16 @@ describe("launchd worker plist", () => {
     expect(plist).toContain("/opt/homebrew/bin:");
   });
 
-  it("escapes XML characters and single quotes in paths, labels, and PATH", () => {
+  it("escapes XML characters and single quotes in paths and PATH", () => {
     const plist = renderWorkerPlist({
       repoRoot: "/tmp/a&b<c>\"d'e/Fuse",
       nodePath: "/opt/node/bin/node",
       pnpmPath: "/opt/pnpm/bin/pnpm",
       logDir: "/tmp/logs&more",
-      label: "com.fuse.custom&<x>",
+      label: "com.fuse.custom",
       pathEnv: "/custom/bin&/usr/bin"
     });
-    expect(plist).toContain("<string>com.fuse.custom&amp;&lt;x&gt;</string>");
-    expect(plist).not.toContain("com.fuse.custom&<x>");
+    expect(plist).toContain("<string>com.fuse.custom</string>");
     expect(plist).toContain("/tmp/a&amp;b&lt;c&gt;&quot;d&apos;e/Fuse");
     expect(plist).toContain("/tmp/logs&amp;more/fuse-worker.out.log");
     expect(plist).toContain("<string>/custom/bin&amp;/usr/bin</string>");
@@ -41,10 +40,13 @@ describe("launchd worker plist", () => {
     expect(commandLine).toContain("&apos;/tmp/a&amp;b&lt;c&gt;&quot;d&apos;\\&apos;&apos;e/Fuse&apos;");
   });
 
-  it("uses a custom label when provided", () => {
+  it("uses a custom label when provided and rejects unsafe labels", () => {
     const plist = renderWorkerPlist({ ...baseConfig, label: "com.example.worker" });
     expect(plist).toContain("<string>com.example.worker</string>");
     expect(plist).not.toContain("com.fuse.worker");
+    for (const label of ["../escape", "com/fuse", "com fuse", "<xml>"]) {
+      expect(() => renderWorkerPlist({ ...baseConfig, label })).toThrow(/label is invalid/i);
+    }
   });
 });
 

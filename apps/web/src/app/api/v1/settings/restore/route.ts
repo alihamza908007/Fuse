@@ -2,10 +2,13 @@ import { z } from "zod";
 import { recordAuditEvent } from "@fuse/database";
 import {
   BackupError,
+  assertSystemRestoreTargetAvailable,
   inspectSystemBackup,
   restoreSystemDatabase,
   restoreSystemFiles,
-  verifySystemBackup
+  rollbackSystemFiles,
+  verifySystemBackup,
+  type RestoreFilesResult
 } from "@fuse/backup";
 import { isSameOriginMutation } from "../../../../../lib/local-origin";
 
@@ -106,15 +109,43 @@ export async function POST(request: Request) {
       );
     }
 
-    const files = await restoreSystemFiles(parsed.data.backupId, { restoreWorkspace });
+    if (restoreDatabase) {
+      await assertSystemRestoreTargetAvailable();
+    }
+    const files: RestoreFilesResult = await restoreSystemFiles(parsed.data.backupId, { restoreWorkspace });
     let restoredDatabase = false;
     let switchedDatabase = false;
     let restartRequired = false;
     if (restoreDatabase) {
-      const database = await restoreSystemDatabase(parsed.data.backupId, { switchConnection });
-      restoredDatabase = true;
-      switchedDatabase = database.switched;
-      restartRequired = database.restartRequired;
+      try {
+        const database = await restoreSystemDatabase(parsed.data.backupId, { switchConnection });
+        restoredDatabase = true;
+        switchedDatabase = database.switched;
+        restartRequired = database.restartRequired;
+      } catch (error) {
+        let rollbackSucceeded = false;
+        try {
+          await rollbackSystemFiles(files, { restoreWorkspace });
+          rollbackSucceeded = true;
+        } catch {
+          // Retained pre-restore siblings remain on disk if rollback fails.
+        }
+        await recordAuditEvent({
+          actor: "user",
+          action: "settings_backup_restore_failed",
+          targetType: "system_backup",
+          targetId: parsed.data.backupId,
+          metadata: {
+            restoreWorkspace,
+            restoreDatabase,
+            errorCode: error instanceof BackupError ? error.code : "RESTORE_FAILED",
+            rollbackSucceeded,
+            memoryPreRestorePath: rollbackSucceeded ? null : files.memoryPreRestorePath,
+            workspacePreRestorePath: rollbackSucceeded ? null : files.workspacePreRestorePath
+          }
+        }).catch(() => undefined);
+        throw error;
+      }
     }
 
     await recordAuditEvent({
@@ -129,7 +160,7 @@ export async function POST(request: Request) {
         memoryPreRestorePath: files.memoryPreRestorePath,
         workspacePreRestorePath: files.workspacePreRestorePath
       }
-    });
+    }).catch(() => undefined);
 
     return Response.json({
       ok: true,

@@ -189,6 +189,7 @@ test("settings creates a backup and restores it only after typed confirmation", 
   await restoreButton.click();
 
   await expect(page.getByText("Restore completed. Restart Fuse to use the restored database connection.")).toBeVisible();
+  await expect(page.getByText("/tmp/fuse-memory.pre-restore")).toBeVisible();
   expect(state.restorePayloads).toEqual([
     {
       backupId: "created-backup",

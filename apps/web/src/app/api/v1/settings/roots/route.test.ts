@@ -3,17 +3,16 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 
-const { listApprovedRootsMock, upsertApprovedRootMock, recordAuditEventMock } = vi.hoisted(() => ({
+const { listApprovedRootsMock, createApprovedRootWithAuditMock } = vi.hoisted(() => ({
   listApprovedRootsMock: vi.fn(),
-  upsertApprovedRootMock: vi.fn(),
-  recordAuditEventMock: vi.fn()
+  createApprovedRootWithAuditMock: vi.fn()
 }));
 
 vi.mock("@fuse/database", () => ({
   db: {},
   listApprovedRoots: listApprovedRootsMock,
-  upsertApprovedRoot: upsertApprovedRootMock,
-  recordAuditEvent: recordAuditEventMock
+  createApprovedRootWithAudit: createApprovedRootWithAuditMock,
+  recordAuditEvent: vi.fn()
 }));
 
 import { GET, POST } from "./route";
@@ -81,17 +80,15 @@ describe("GET /api/v1/settings/roots", () => {
 describe("POST /api/v1/settings/roots", () => {
   beforeEach(() => {
     listApprovedRootsMock.mockReset().mockResolvedValue([]);
-    upsertApprovedRootMock.mockReset();
-    recordAuditEventMock.mockReset();
+    createApprovedRootWithAuditMock.mockReset();
   });
 
-  it("rejects cross-origin requests without writing or auditing", async () => {
+  it("rejects cross-origin requests without writing", async () => {
     const dir = await tempDir();
     const response = await POST(post({ path: dir, label: "Docs", mode: "READ_ONLY" }, "http://evil.example"));
     expect(response.status).toBe(403);
     expect(await response.json()).toMatchObject({ error: { code: "CROSS_ORIGIN" } });
-    expect(upsertApprovedRootMock).not.toHaveBeenCalled();
-    expect(recordAuditEventMock).not.toHaveBeenCalled();
+    expect(createApprovedRootWithAuditMock).not.toHaveBeenCalled();
   });
 
   it("rejects invalid bodies and invalid root paths", async () => {
@@ -102,14 +99,14 @@ describe("POST /api/v1/settings/roots", () => {
     const relative = await POST(post({ path: "relative", label: "Docs", mode: "READ_ONLY" }));
     expect(relative.status).toBe(422);
     expect(await relative.json()).toMatchObject({ error: { code: "INVALID_ROOT_PATH" } });
-    expect(upsertApprovedRootMock).not.toHaveBeenCalled();
+    expect(createApprovedRootWithAuditMock).not.toHaveBeenCalled();
   });
 
-  it("creates a canonical approved root, audits it, and returns 201", async () => {
+  it("creates a canonical approved root with its audit atomically and returns 201", async () => {
     const dir = await tempDir();
     const canonical = await fs.realpath(dir);
     const updatedAt = new Date("2026-12-24T10:00:00.000Z");
-    upsertApprovedRootMock.mockResolvedValue({
+    createApprovedRootWithAuditMock.mockResolvedValue({
       id: "root-1",
       path: canonical,
       label: "Docs",
@@ -127,36 +124,27 @@ describe("POST /api/v1/settings/roots", () => {
       mode: "READ_ONLY",
       updatedAt: updatedAt.toISOString()
     });
-    expect(upsertApprovedRootMock).toHaveBeenCalledWith({ path: canonical, label: "Docs", mode: "READ_ONLY" });
-    expect(recordAuditEventMock).toHaveBeenCalledWith({
-      actor: "user",
-      action: "approved_root_created",
-      targetType: "approved_root",
-      targetId: "root-1",
-      metadata: { path: canonical, label: "Docs", mode: "READ_ONLY" }
+    expect(createApprovedRootWithAuditMock).toHaveBeenCalledWith({
+      path: canonical,
+      label: "Docs",
+      mode: "READ_ONLY"
     });
   });
 
-  it("rejects a duplicate canonical path with 409", async () => {
+  it("maps a unique constraint conflict to 409 without modifying the existing root", async () => {
     const dir = await tempDir();
-    const canonical = await fs.realpath(dir);
-    listApprovedRootsMock.mockResolvedValue([
-      { id: "root-1", path: canonical, label: "Docs", mode: "READ_ONLY", createdAt: new Date(), updatedAt: new Date() }
-    ]);
+    createApprovedRootWithAuditMock.mockRejectedValue({ code: "P2002" });
 
     const response = await POST(post({ path: dir, label: "Docs again", mode: "READ_WRITE" }));
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ error: { code: "ROOT_EXISTS" } });
-    expect(upsertApprovedRootMock).not.toHaveBeenCalled();
-    expect(recordAuditEventMock).not.toHaveBeenCalled();
   });
 
-  it("returns 503 when saving fails", async () => {
+  it("returns 503 when saving or auditing fails inside the transaction", async () => {
     const dir = await tempDir();
-    upsertApprovedRootMock.mockRejectedValue(new Error("database down"));
+    createApprovedRootWithAuditMock.mockRejectedValue(new Error("database down"));
     const response = await POST(post({ path: dir, label: "Docs", mode: "READ_ONLY" }));
     expect(response.status).toBe(503);
     expect(await response.json()).toMatchObject({ error: { code: "ROOT_SAVE_FAILED" } });
-    expect(recordAuditEventMock).not.toHaveBeenCalled();
   });
 });

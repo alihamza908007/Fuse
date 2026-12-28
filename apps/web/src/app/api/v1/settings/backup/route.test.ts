@@ -41,7 +41,7 @@ function request(body?: unknown, origin = ORIGIN): Request {
 describe("POST /api/v1/settings/backup", () => {
   beforeEach(() => {
     createSystemBackupMock.mockReset();
-    recordAuditEventMock.mockReset();
+    recordAuditEventMock.mockReset().mockResolvedValue(undefined);
   });
 
   it("rejects cross-origin requests without creating a backup or audit", async () => {
@@ -80,6 +80,14 @@ describe("POST /api/v1/settings/backup", () => {
         latestMigration: "20261216120000_extension_foreign_keys"
       }
     });
+  });
+
+  it("returns the created backup even when writing the audit event fails", async () => {
+    createSystemBackupMock.mockResolvedValue(SUMMARY);
+    recordAuditEventMock.mockRejectedValue(new Error("audit table down"));
+    const response = await POST(request());
+    expect(response.status).toBe(201);
+    expect(await response.json()).toEqual(SUMMARY);
   });
 
   it("passes includeWorkspace through when requested", async () => {

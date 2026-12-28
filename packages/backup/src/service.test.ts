@@ -5,7 +5,16 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { AppEnv } from "@fuse/config";
 import { BackupError, type BackupCommandRunner, type BackupManifest } from "./types";
-import { createBackup, inspectBackup, listBackups, restoreDatabase, restoreFiles, verifyBackup } from "./service";
+import {
+  createBackup,
+  defaultCommandRunner,
+  inspectBackup,
+  listBackups,
+  restoreDatabase,
+  restoreFiles,
+  rollbackRestoredFiles,
+  verifyBackup
+} from "./service";
 
 const FIXED_NOW = new Date("2026-12-24T12:00:00.000Z");
 const MIGRATION = "20261216120000_extension_foreign_keys";
@@ -57,10 +66,16 @@ function baseCreateOptions(memoryRoot: string, workspaceRoot: string) {
   };
 }
 
-function fakeRunner(onCall?: (command: string, args: string[], options?: { env?: Record<string, string | undefined>; cwd?: string }) => Promise<{ stdout: string; stderr: string }> | undefined) {
-  const calls: Array<{ command: string; args: string[]; env?: Record<string, string | undefined>; cwd?: string }> = [];
+function fakeRunner(onCall?: (command: string, args: string[], options?: { env?: Record<string, string | undefined>; cwd?: string; stdinFile?: string }) => Promise<{ stdout: string; stderr: string }> | undefined) {
+  const calls: Array<{
+    command: string;
+    args: string[];
+    env?: Record<string, string | undefined>;
+    cwd?: string;
+    stdinFile?: string;
+  }> = [];
   const runCommand: BackupCommandRunner = async (command, args, options) => {
-    calls.push({ command, args, env: options?.env, cwd: options?.cwd });
+    calls.push({ command, args, env: options?.env, cwd: options?.cwd, stdinFile: options?.stdinFile });
     const handled = onCall?.(command, args, options);
     if (handled) return handled;
     return { stdout: "", stderr: "" };
@@ -161,6 +176,22 @@ describe("createBackup / inspect / list / verify", () => {
     ).rejects.toMatchObject({ code: "BACKUP_PATH_UNSAFE", name: "BackupError" });
   });
 
+  it("rejects a backup destination that overlaps the workspace root", async () => {
+    const { base, memoryRoot, workspaceRoot } = await makeRoots();
+    await writeFile(memoryRoot, "USER.md", "user profile");
+    await writeFile(workspaceRoot, "notes/todo.md", "todo");
+    await expect(
+      createBackup({
+        ...baseCreateOptions(memoryRoot, workspaceRoot),
+        includeWorkspace: true,
+        workspaceRoot: base
+      })
+    ).rejects.toMatchObject({ code: "BACKUP_PATH_UNSAFE", name: "BackupError" });
+    await expect(fs.access(path.join(memoryRoot, "backups", "system", "2026-12-24T12-00-00-000Z"))).rejects.toMatchObject({
+      code: "ENOENT"
+    });
+  });
+
   it("rejects symlinks in backup sources and cleans up the partial backup", async () => {
     const { memoryRoot, workspaceRoot } = await makeRoots();
     await writeFile(memoryRoot, "USER.md", "user profile");
@@ -250,6 +281,24 @@ describe("verifyBackup hardening", () => {
     });
     await expect(verifyBackup(summary.backupDir, { knownMigrations: MIGRATIONS })).resolves.toMatchObject({ id: summary.id });
   });
+
+  it("rejects symlinked intermediate directories inside a backup", async () => {
+    const { memoryRoot, workspaceRoot } = await makeRoots();
+    await writeFile(memoryRoot, "notes/private.md", "user profile");
+    const summary = await createBackup(baseCreateOptions(memoryRoot, workspaceRoot));
+    const outside = await tempDir("fuse-outside-dir-");
+    await writeFile(outside, "private.md", "user profile");
+    await fs.rm(path.join(summary.backupDir, "memory", "notes"), { recursive: true });
+    await fs.symlink(outside, path.join(summary.backupDir, "memory", "notes"));
+
+    await expect(verifyBackup(summary.backupDir, { knownMigrations: MIGRATIONS })).rejects.toMatchObject({
+      code: "BACKUP_PATH_UNSAFE"
+    });
+    await expect(
+      restoreFiles(summary.backupDir, { memoryRoot, workspaceRoot, restoreWorkspace: false })
+    ).rejects.toMatchObject({ code: "BACKUP_PATH_UNSAFE" });
+    await expect(fs.readFile(path.join(memoryRoot, "notes", "private.md"), "utf8")).resolves.toBe("user profile");
+  });
 });
 
 describe("restoreFiles", () => {
@@ -284,6 +333,45 @@ describe("restoreFiles", () => {
     await expect(fs.readFile(path.join(result.workspacePreRestorePath!, "README.md"), "utf8")).resolves.toBe("changed workspace");
     const leftovers = (await fs.readdir(base)).filter((name) => name.includes(".restore-staging-"));
     expect(leftovers).toEqual([]);
+  });
+
+  it("can roll back a completed restore to the retained pre-restore trees", async () => {
+    const { base, memoryRoot, workspaceRoot } = await makeRoots();
+    await writeFile(memoryRoot, "USER.md", "original profile");
+    await writeFile(workspaceRoot, "README.md", "original workspace");
+    const summary = await createBackup({ ...baseCreateOptions(memoryRoot, workspaceRoot), includeWorkspace: true });
+    await writeFile(memoryRoot, "USER.md", "changed profile");
+    await writeFile(workspaceRoot, "README.md", "changed workspace");
+
+    const result = await restoreFiles(summary.backupDir, { memoryRoot, workspaceRoot, restoreWorkspace: true });
+    await rollbackRestoredFiles(result, { memoryRoot, workspaceRoot, restoreWorkspace: true });
+
+    await expect(fs.readFile(path.join(memoryRoot, "USER.md"), "utf8")).resolves.toBe("changed profile");
+    await expect(fs.readFile(path.join(workspaceRoot, "README.md"), "utf8")).resolves.toBe("changed workspace");
+    const leftovers = (await fs.readdir(base)).filter((name) => name.includes(".pre-restore-") || name.includes("restore-failed-"));
+    expect(leftovers).toEqual([]);
+  });
+
+  it("restores through symlinked root paths without replacing the link itself", async () => {
+    const { base, memoryRoot, workspaceRoot } = await makeRoots();
+    await writeFile(memoryRoot, "USER.md", "original profile");
+    const summary = await createBackup({ ...baseCreateOptions(memoryRoot, workspaceRoot), includeWorkspace: true });
+    await writeFile(memoryRoot, "USER.md", "changed profile");
+    const memoryLink = path.join(base, "memory-link");
+    await fs.symlink(memoryRoot, memoryLink);
+
+    const result = await restoreFiles(summary.backupDir, {
+      memoryRoot: memoryLink,
+      workspaceRoot,
+      restoreWorkspace: false
+    });
+
+    const linkInfo = await fs.lstat(memoryLink);
+    expect(linkInfo.isSymbolicLink()).toBe(true);
+    const canonicalMemoryRoot = await fs.realpath(memoryRoot);
+    await expect(fs.readFile(path.join(canonicalMemoryRoot, "USER.md"), "utf8")).resolves.toBe("original profile");
+    expect(result.memoryPreRestorePath?.startsWith(`${canonicalMemoryRoot}.pre-restore-`)).toBe(true);
+    await expect(fs.readFile(path.join(result.memoryPreRestorePath!, "USER.md"), "utf8")).resolves.toBe("changed profile");
   });
 
   it("leaves workspace untouched when restoreWorkspace is false", async () => {
@@ -371,8 +459,8 @@ describe("restoreDatabase", () => {
     expect(calls[1]?.args).toEqual(["-h", "127.0.0.1", "-p", "55432", "-U", "fuse", "fuse_restore"]);
     expect(calls[2]?.args).toContain("--set");
     expect(calls[2]?.args).toContain("ON_ERROR_STOP=1");
-    expect(calls[2]?.args).toContain("-f");
-    expect(calls[2]?.args).toContain(path.join(summary.backupDir, "database.sql"));
+    expect(calls[2]?.args).not.toContain("-f");
+    expect(calls[2]?.stdinFile).toBe(path.join(summary.backupDir, "database.sql"));
     expect(calls[2]?.env).toMatchObject({ PGPASSWORD: "supersecret" });
     expect(calls[3]?.args).toEqual(expect.arrayContaining(["--filter", "@fuse/database", "exec", "prisma", "migrate", "deploy"]));
     const migrateUrl = new URL(calls[3]?.env?.DATABASE_URL ?? "");
@@ -406,6 +494,35 @@ describe("restoreDatabase", () => {
     expect(new URL(databaseLine!.slice("DATABASE_URL=".length)).pathname).toBe("/fuse_restore");
     const leftovers = (await fs.readdir(path.dirname(envFilePath))).filter((name) => name.startsWith(".env.tmp-"));
     expect(leftovers).toEqual([]);
+  });
+
+  it("rewrites export-prefixed, quoted and CRLF DATABASE_URL entries without leaving duplicates", async () => {
+    const { summary, envFilePath } = await backupForDatabase();
+    await fs.writeFile(
+      envFilePath,
+      ["# keep", 'export DATABASE_URL="postgresql://old/fuse"', "DATABASE_URL = postgresql://old/two", "OTHER=keep"].join("\r\n") + "\r\n"
+    );
+    const { runCommand } = fakeRunner();
+
+    await restoreDatabase(summary.backupDir, {
+      env: databaseEnv(),
+      knownMigrations: MIGRATIONS,
+      envFilePath,
+      switchConnection: true,
+      runCommand
+    });
+
+    const content = await fs.readFile(envFilePath, "utf8");
+    expect(content.endsWith("\r\n")).toBe(true);
+    expect(content.replaceAll("\r\n", "")).not.toContain("\n");
+    const lines = content.split("\r\n").filter((line) => line.length > 0);
+    expect(lines[0]).toBe("# keep");
+    expect(lines[3]).toBe("OTHER=keep");
+    const databaseLines = lines.filter((line) => /DATABASE_URL\s*=/.test(line));
+    expect(databaseLines).toHaveLength(2);
+    for (const line of databaseLines) {
+      expect(new URL(line.slice(line.indexOf("=") + 1)).pathname).toBe("/fuse_restore");
+    }
   });
 
   it("refuses to overwrite an existing fuse_restore database", async () => {
@@ -447,8 +564,8 @@ describe("restoreDatabase", () => {
 
   it("sanitizes command failures, cleans up a partially created restore database, and leaves .env unchanged", async () => {
     const { summary, envFilePath, originalEnv } = await backupForDatabase();
-    const { runCommand, calls } = fakeRunner((command, args) => {
-      if (command === "psql" && args.includes("-f")) {
+    const { runCommand, calls } = fakeRunner((command, _args, options) => {
+      if (command === "psql" && options?.stdinFile) {
         return Promise.reject(new Error("psql failed: supersecret postgresql://fuse:supersecret@127.0.0.1/fuse"));
       }
       return undefined;
@@ -474,5 +591,64 @@ describe("restoreDatabase", () => {
     expect(calls.map((call) => call.command)).toEqual(["psql", "createdb", "psql", "psql"]);
     expect(calls[3]?.args).toContain('DROP DATABASE IF EXISTS "fuse_restore"');
     await expect(fs.readFile(envFilePath, "utf8")).resolves.toBe(originalEnv);
+  });
+
+  it("drops the restored database when the .env switch fails and never leaks credentials", async () => {
+    const { summary, envFilePath, originalEnv } = await backupForDatabase();
+    const { runCommand, calls } = fakeRunner();
+
+    let caught: unknown;
+    try {
+      await restoreDatabase(summary.backupDir, {
+        env: databaseEnv(),
+        knownMigrations: MIGRATIONS,
+        envFilePath: path.dirname(envFilePath),
+        switchConnection: true,
+        runCommand
+      });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toMatchObject({ code: "ENV_UPDATE_FAILED" });
+    expect((caught as Error).message).not.toContain("supersecret");
+    expect(calls.map((call) => call.command)).toEqual(["psql", "createdb", "psql", "pnpm", "psql"]);
+    expect(calls[4]?.args).toContain('DROP DATABASE IF EXISTS "fuse_restore"');
+    await expect(fs.readFile(envFilePath, "utf8")).resolves.toBe(originalEnv);
+  });
+
+  it("rejects an unwritable .env target before creating the restore database", async () => {
+    const { summary, envFilePath, originalEnv } = await backupForDatabase();
+    const { runCommand, calls } = fakeRunner();
+
+    await expect(
+      restoreDatabase(summary.backupDir, {
+        env: databaseEnv(),
+        knownMigrations: MIGRATIONS,
+        envFilePath: path.join(path.dirname(envFilePath), "missing", ".env"),
+        switchConnection: true,
+        runCommand
+      })
+    ).rejects.toMatchObject({ code: "ENV_UPDATE_FAILED" });
+    expect(calls).toEqual([]);
+    await expect(fs.readFile(envFilePath, "utf8")).resolves.toBe(originalEnv);
+  });
+});
+
+describe("defaultCommandRunner", () => {
+  it("streams stdin and stdout through files without buffering large output", async () => {
+    const dir = await tempDir();
+    const inputFile = path.join(dir, "input.sql");
+    const outputFile = path.join(dir, "output.sql");
+    await fs.writeFile(inputFile, "SELECT 1;\n");
+
+    const result = await defaultCommandRunner(
+      process.execPath,
+      ["-e", "process.stdin.pipe(process.stdout)"],
+      { stdinFile: inputFile, stdoutFile: outputFile }
+    );
+
+    expect(result.stdout).toBe("");
+    await expect(fs.readFile(outputFile, "utf8")).resolves.toBe("SELECT 1;\n");
   });
 });

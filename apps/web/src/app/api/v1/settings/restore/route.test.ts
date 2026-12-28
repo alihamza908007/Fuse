@@ -1,16 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
+  assertSystemRestoreTargetAvailableMock,
   inspectSystemBackupMock,
   verifySystemBackupMock,
   restoreSystemFilesMock,
   restoreSystemDatabaseMock,
+  rollbackSystemFilesMock,
   recordAuditEventMock
 } = vi.hoisted(() => ({
+  assertSystemRestoreTargetAvailableMock: vi.fn(),
   inspectSystemBackupMock: vi.fn(),
   verifySystemBackupMock: vi.fn(),
   restoreSystemFilesMock: vi.fn(),
   restoreSystemDatabaseMock: vi.fn(),
+  rollbackSystemFilesMock: vi.fn(),
   recordAuditEventMock: vi.fn()
 }));
 
@@ -23,10 +27,12 @@ vi.mock("@fuse/backup", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@fuse/backup")>();
   return {
     ...actual,
+    assertSystemRestoreTargetAvailable: assertSystemRestoreTargetAvailableMock,
     inspectSystemBackup: inspectSystemBackupMock,
     verifySystemBackup: verifySystemBackupMock,
     restoreSystemFiles: restoreSystemFilesMock,
-    restoreSystemDatabase: restoreSystemDatabaseMock
+    restoreSystemDatabase: restoreSystemDatabaseMock,
+    rollbackSystemFiles: rollbackSystemFilesMock
   };
 });
 
@@ -63,6 +69,7 @@ function request(body: unknown, origin = ORIGIN): Request {
 
 describe("POST /api/v1/settings/restore", () => {
   beforeEach(() => {
+    assertSystemRestoreTargetAvailableMock.mockReset();
     inspectSystemBackupMock.mockReset().mockResolvedValue(SUMMARY);
     verifySystemBackupMock.mockReset().mockResolvedValue(MANIFEST);
     restoreSystemFilesMock.mockReset().mockResolvedValue({
@@ -74,7 +81,8 @@ describe("POST /api/v1/settings/restore", () => {
       switched: false,
       restartRequired: false
     });
-    recordAuditEventMock.mockReset();
+    rollbackSystemFilesMock.mockReset().mockResolvedValue(undefined);
+    recordAuditEventMock.mockReset().mockResolvedValue(undefined);
   });
 
   it("rejects cross-origin requests without validating or restoring", async () => {
@@ -182,8 +190,10 @@ describe("POST /api/v1/settings/restore", () => {
       }
     });
     expect(verifySystemBackupMock).toHaveBeenCalledWith("backup-1");
+    expect(assertSystemRestoreTargetAvailableMock).toHaveBeenCalledTimes(1);
     expect(restoreSystemFilesMock).toHaveBeenCalledWith("backup-1", { restoreWorkspace: true });
     expect(restoreSystemDatabaseMock).toHaveBeenCalledWith("backup-1", { switchConnection: true });
+    expect(rollbackSystemFilesMock).not.toHaveBeenCalled();
     expect(recordAuditEventMock).toHaveBeenCalledWith({
       actor: "user",
       action: "settings_backup_restored",
@@ -232,11 +242,91 @@ describe("POST /api/v1/settings/restore", () => {
     );
   });
 
+  it("rejects an existing restore target before changing files", async () => {
+    assertSystemRestoreTargetAvailableMock.mockRejectedValue(
+      new BackupError("RESTORE_TARGET_EXISTS", "The restore database already exists.")
+    );
+    const response = await POST(
+      request({ backupId: "backup-1", confirmation: "RESTORE", restoreWorkspace: true, restoreDatabase: true })
+    );
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: "RESTORE_TARGET_EXISTS" } });
+    expect(restoreSystemFilesMock).not.toHaveBeenCalled();
+    expect(restoreSystemDatabaseMock).not.toHaveBeenCalled();
+    expect(rollbackSystemFilesMock).not.toHaveBeenCalled();
+    expect(recordAuditEventMock).not.toHaveBeenCalled();
+  });
+
+  it("rolls back restored files when the database step fails after file swap", async () => {
+    restoreSystemDatabaseMock.mockRejectedValue(
+      new BackupError("RESTORE_TARGET_EXISTS", "The restore database already exists.")
+    );
+    const response = await POST(
+      request({ backupId: "backup-1", confirmation: "RESTORE", restoreWorkspace: true, restoreDatabase: true })
+    );
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: "RESTORE_TARGET_EXISTS" } });
+    expect(rollbackSystemFilesMock).toHaveBeenCalledWith(
+      { memoryPreRestorePath: "/tmp/memory.pre-restore-1", workspacePreRestorePath: null },
+      { restoreWorkspace: true }
+    );
+    expect(recordAuditEventMock).toHaveBeenCalledWith({
+      actor: "user",
+      action: "settings_backup_restore_failed",
+      targetType: "system_backup",
+      targetId: "backup-1",
+      metadata: {
+        restoreWorkspace: true,
+        restoreDatabase: true,
+        errorCode: "RESTORE_TARGET_EXISTS",
+        rollbackSucceeded: true,
+        memoryPreRestorePath: null,
+        workspacePreRestorePath: null
+      }
+    });
+  });
+
+  it("records retained pre-restore paths when rollback after a database failure also fails", async () => {
+    restoreSystemDatabaseMock.mockRejectedValue(
+      new BackupError("RESTORE_FAILED", "secret database failure")
+    );
+    rollbackSystemFilesMock.mockRejectedValue(new Error("rollback failed"));
+    const response = await POST(
+      request({ backupId: "backup-1", confirmation: "RESTORE", restoreWorkspace: true, restoreDatabase: true })
+    );
+    expect(response.status).toBe(503);
+    const body = await response.json();
+    expect(body).toMatchObject({ error: { code: "RESTORE_FAILED" } });
+    expect(JSON.stringify(body)).not.toContain("secret database failure");
+    expect(recordAuditEventMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "settings_backup_restore_failed",
+        metadata: expect.objectContaining({
+          rollbackSucceeded: false,
+          memoryPreRestorePath: "/tmp/memory.pre-restore-1",
+          workspacePreRestorePath: null
+        })
+      })
+    );
+  });
+
+  it("returns success even when the post-restore audit write fails", async () => {
+    recordAuditEventMock.mockRejectedValue(new Error("audit table down"));
+    const response = await POST(request({ backupId: "backup-1", confirmation: "RESTORE" }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ ok: true, backupId: "backup-1" });
+  });
+
   it("maps restore errors to sanitized status codes", async () => {
     restoreSystemDatabaseMock.mockRejectedValue(new BackupError("RESTORE_TARGET_EXISTS", "The restore database already exists."));
     const targetExists = await POST(request({ backupId: "backup-1", confirmation: "RESTORE", restoreDatabase: true }));
     expect(targetExists.status).toBe(409);
     expect(await targetExists.json()).toMatchObject({ error: { code: "RESTORE_TARGET_EXISTS" } });
+    expect(rollbackSystemFilesMock).toHaveBeenCalledWith(
+      { memoryPreRestorePath: "/tmp/memory.pre-restore-1", workspacePreRestorePath: null },
+      { restoreWorkspace: false }
+    );
+    recordAuditEventMock.mockClear();
 
     restoreSystemFilesMock.mockRejectedValue(new BackupError("RESTORE_FAILED", "secret restore detail"));
     const failed = await POST(request({ backupId: "backup-1", confirmation: "RESTORE" }));
