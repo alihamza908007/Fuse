@@ -144,12 +144,22 @@ enum ApprovalStatus {
   EXPIRED
 }
 
+model ConversationGroup {
+  id            String         @id @default(cuid())
+  name          String         @unique
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  conversations Conversation[]
+}
+
 model Conversation {
   id          String              @id @default(cuid())
   title       String              @default("New conversation")
   pinned      Boolean             @default(false)
+  groupId     String?
   createdAt   DateTime            @default(now())
   updatedAt   DateTime            @updatedAt
+  group       ConversationGroup?  @relation(fields: [groupId], references: [id], onDelete: SetNull)
   messages    Message[]
   runs        AgentRun[]
   summaries   ConversationSummary[]
@@ -157,6 +167,7 @@ model Conversation {
   taskLinks  ConversationTaskLink[] @relation("ConversationTaskLinks")
 
   @@index([updatedAt])
+  @@index([groupId])
 }
 
 model Message {
