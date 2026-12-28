@@ -16,6 +16,9 @@ const CHATS = Array.from({ length: 30 }, (_, index) => {
 });
 
 async function mockChatApis(page: Page) {
+  await page.route("**/api/v1/conversation-groups", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: "[]" })
+  );
   await page.route(/\/api\/v1\/conversations(?:\/|\?|$)/, async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -76,6 +79,9 @@ function chatMessage(id: string, conversationId: string, role: "USER" | "ASSISTA
 }
 
 async function mockTwoChatApis(page: Page) {
+  await page.route("**/api/v1/conversation-groups", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: "[]" })
+  );
   await page.route(/\/api\/v1\/conversations(?:\/|\?|$)/, async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -363,6 +369,9 @@ test("starting a new conversation while a run is active clears the run state", a
 });
 
 test("deep-linking a missing conversation reports not found instead of a database outage", async ({ page }) => {
+  await page.route("**/api/v1/conversation-groups", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: "[]" })
+  );
   await page.route(/\/api\/v1\/conversations(?:\/|\?|$)/, async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/v1/conversations") {

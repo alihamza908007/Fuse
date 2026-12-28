@@ -556,6 +556,9 @@ test("command center composer creates a conversation and opens the deep-linked r
   const userMessage = { id: "composer-user", conversationId: chatId, role: "USER", content: "Summarize status", createdAt: now };
   const assistantMessage = { id: "composer-assistant", conversationId: chatId, role: "ASSISTANT", content: "Composer answer", createdAt: now };
   let posted = false;
+  await page.route("**/api/v1/conversation-groups", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: "[]" })
+  );
   await page.route(/\/api\/v1\/conversations(?:\/|\?|$)/, async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -619,6 +622,9 @@ test("command center composer creates a conversation and opens the deep-linked r
 
 test("command center composer keeps the created conversation link when sending fails", async ({ page }) => {
   const chatId = "partial-chat";
+  await page.route("**/api/v1/conversation-groups", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: "[]" })
+  );
   await page.route(/\/api\/v1\/conversations(?:\/|\?|$)/, async (route) => {
     const request = route.request();
     const url = new URL(request.url());

@@ -6,15 +6,34 @@ import MarkdownMessage from "./markdown-message";
 import CommandPalette from "./command-palette";
 import ThemeControl from "./theme-control";
 
-type Conversation = { id: string; title: string; updatedAt: string; active?: boolean; _count?: { messages: number } };
+type Conversation = { id: string; title: string; updatedAt: string; groupId?: string | null; active?: boolean; _count?: { messages: number } };
+type ConversationGroup = { id: string; name: string; updatedAt: string; conversationCount: number };
 type Message = { id: string; role: "USER" | "ASSISTANT" | "SYSTEM"; content: string; createdAt: string; modelName?: string | null };
 type RunState = { id: string; status: "queued" | "running" | "completed" | "failed" | "cancelled"; error?: string | null; messages: Message[] };
 type ChatSkill = { id: string; slug: string; name: string; description: string; source: string; enabled: boolean };
+type ConfirmDelete = { kind: "group" | "chat"; id: string; name: string };
+
+async function readApiError(response: Response, fallback: string): Promise<string> {
+  const body = await response.json().catch(() => null) as { error?: { message?: unknown } } | null;
+  return typeof body?.error?.message === "string" && body.error.message ? body.error.message : fallback;
+}
 
 export default function ChatWorkspace() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [groups, setGroups] = useState<ConversationGroup[]>([]);
   const [searchResults, setSearchResults] = useState<Conversation[]>([]);
   const [search, setSearch] = useState("");
+  const [panelNotice, setPanelNotice] = useState("");
+  const [groupFormOpen, setGroupFormOpen] = useState(false);
+  const [groupName, setGroupName] = useState("");
+  const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
+  const [confirmDelete, setConfirmDelete] = useState<ConfirmDelete | null>(null);
+  const [confirmError, setConfirmError] = useState("");
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const confirmCancelRef = useRef<HTMLButtonElement>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
@@ -50,6 +69,26 @@ export default function ChatWorkspace() {
     }
   }, []);
 
+  const refreshGroups = useCallback(async () => {
+    try {
+      const response = await fetch("/api/v1/conversation-groups", { cache: "no-store" });
+      if (!response.ok) {
+        setGroups([]);
+        setPanelNotice("Groups are temporarily unavailable.");
+        return;
+      }
+      setGroups(await response.json());
+      setPanelNotice("");
+    } catch {
+      setGroups([]);
+      setPanelNotice("Groups are temporarily unavailable.");
+    }
+  }, []);
+
+  const refreshAll = useCallback(async () => {
+    await Promise.all([refreshConversations(), refreshGroups()]);
+  }, [refreshConversations, refreshGroups]);
+
   const openConversation = useCallback(async (id: string) => {
     try {
       const response = await fetch(`/api/v1/conversations/${id}`, { cache: "no-store" });
@@ -78,9 +117,9 @@ export default function ChatWorkspace() {
   }, []);
 
   useEffect(() => {
-    void refreshConversations();
+    void refreshAll();
     fetch("/api/v1/status", { cache: "no-store" }).then((response) => response.ok ? response.json() : null).then((data) => setOllamaOnline(data?.ollamaReachable ?? false)).catch(() => setOllamaOnline(false));
-  }, [refreshConversations]);
+  }, [refreshAll]);
   useEffect(() => {
     const id = new URLSearchParams(window.location.search).get("conversation");
     if (id && id.length <= 100) void openConversation(id);
@@ -109,16 +148,31 @@ export default function ChatWorkspace() {
   }, [search]);
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, streamText, busy]);
   useEffect(() => {
-    if (!chatsOpen) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (confirmDelete) {
+        event.preventDefault();
+        setConfirmDelete(null);
+        setConfirmError("");
+        return;
+      }
+      if (openMenuId) {
+        event.preventDefault();
+        setOpenMenuId(null);
+        return;
+      }
+      if (!chatsOpen) return;
       event.preventDefault();
       setChatsOpen(false);
       chatsToggleRef.current?.focus();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [chatsOpen]);
+  }, [chatsOpen, confirmDelete, openMenuId]);
+
+  useEffect(() => {
+    if (confirmDelete) confirmCancelRef.current?.focus();
+  }, [confirmDelete]);
 
   useEffect(() => {
     if (!runId) return;
@@ -309,8 +363,200 @@ export default function ChatWorkspace() {
     if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void sendMessage(); }
   }
 
+  async function createGroup(event: FormEvent) {
+    event.preventDefault();
+    const name = groupName.trim();
+    if (!name) {
+      setPanelNotice("Group name must be between 1 and 60 characters.");
+      return;
+    }
+    try {
+      const response = await fetch("/api/v1/conversation-groups", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name })
+      });
+      if (!response.ok) {
+        setPanelNotice(await readApiError(response, "Could not save the group."));
+        return;
+      }
+      setGroupName("");
+      setGroupFormOpen(false);
+      setPanelNotice("");
+      await refreshAll();
+    } catch {
+      setPanelNotice("Could not save the group.");
+    }
+  }
+
+  function startRenameGroup(group: ConversationGroup) {
+    setRenamingGroupId(group.id);
+    setRenameValue(group.name);
+    setPanelNotice("");
+  }
+
+  async function saveRenameGroup(event: FormEvent, group: ConversationGroup) {
+    event.preventDefault();
+    const name = renameValue.trim();
+    if (!name) {
+      setPanelNotice("Group name must be between 1 and 60 characters.");
+      return;
+    }
+    try {
+      const response = await fetch(`/api/v1/conversation-groups/${group.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name })
+      });
+      if (!response.ok) {
+        setPanelNotice(await readApiError(response, "Could not save the group."));
+        return;
+      }
+      setRenamingGroupId(null);
+      setRenameValue("");
+      setPanelNotice("");
+      await refreshAll();
+    } catch {
+      setPanelNotice("Could not save the group.");
+    }
+  }
+
+  function requestDelete(kind: "chat" | "group", id: string, name: string) {
+    setOpenMenuId(null);
+    setConfirmError("");
+    setConfirmDelete({ kind, id, name });
+  }
+
+  function closeConfirm() {
+    setConfirmDelete(null);
+    setConfirmError("");
+  }
+
+  async function confirmDeleteAction() {
+    if (!confirmDelete || confirmBusy) return;
+    const target = confirmDelete;
+    setConfirmBusy(true);
+    setConfirmError("");
+    try {
+      const url = target.kind === "group"
+        ? `/api/v1/conversation-groups/${target.id}`
+        : `/api/v1/conversations/${target.id}`;
+      const response = await fetch(url, { method: "DELETE" });
+      if (!response.ok) {
+        const fallback = target.kind === "group" ? "Could not delete the group." : "Could not delete this conversation.";
+        setConfirmError(await readApiError(response, fallback));
+        return;
+      }
+      closeConfirm();
+      if (target.kind === "chat" && conversationId === target.id) {
+        setConversationId(null);
+        setMessages([]);
+        setDraft("");
+        setNotice("");
+        setBusy(false);
+        setRunId(null);
+        setStreamText("");
+        setActivity("");
+        setMatchedSkills([]);
+        if (new URLSearchParams(window.location.search).has("conversation")) {
+          const url = new URL(window.location.href);
+          url.searchParams.delete("conversation");
+          window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+        }
+      }
+      await refreshAll();
+    } catch {
+      setConfirmError(target.kind === "group" ? "Could not delete the group." : "Could not delete this conversation.");
+    } finally {
+      setConfirmBusy(false);
+    }
+  }
+
+  async function moveConversation(conversation: Conversation, groupId: string | null) {
+    setPanelNotice("");
+    try {
+      const response = await fetch(`/api/v1/conversations/${conversation.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ groupId })
+      });
+      if (!response.ok) {
+        setPanelNotice(await readApiError(response, "Could not move this conversation."));
+        return;
+      }
+      setOpenMenuId(null);
+      await refreshAll();
+    } catch {
+      setPanelNotice("Could not move this conversation.");
+    }
+  }
+
+  function toggleSection(key: string) {
+    setCollapsedSections((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
+
   const visibleMessages = messages.filter((message) => message.role !== "SYSTEM");
   const listedConversations = search.trim() ? searchResults : conversations;
+  const searching = search.trim().length > 0;
+  const ungroupedConversations = conversations.filter(
+    (conversation) => !conversation.groupId || !groups.some((group) => group.id === conversation.groupId)
+  );
+
+  function renderConversationRow(conversation: Conversation) {
+    const menuOpen = openMenuId === conversation.id;
+    return (
+      <div className="conversation-row" key={conversation.id}>
+        <button
+          type="button"
+          className={`conversation-link ${conversation.id === conversationId ? "selected" : ""}`}
+          aria-label={conversation.active ? `${conversation.title} — active run` : conversation.title}
+          onClick={() => { setChatsOpen(false); setSearch(""); setOpenMenuId(null); void openConversation(conversation.id); }}
+        >
+          <span className="conversation-icon" aria-hidden="true">◌</span>
+          <span className="conversation-title">{conversation.title}</span>
+          {conversation.active && <span className="conversation-dot" aria-hidden="true" title="Active run" />}
+        </button>
+        <button
+          type="button"
+          className="conversation-actions-toggle"
+          aria-label={`Chat actions for ${conversation.title}`}
+          aria-expanded={menuOpen}
+          onClick={() => setOpenMenuId(menuOpen ? null : conversation.id)}
+        >
+          ⋯
+        </button>
+        {menuOpen && (
+          <div className="conversation-actions-menu">
+            <label className="conversation-move-label">
+              <span>Move to group</span>
+              <select
+                aria-label={`Move ${conversation.title} to group`}
+                value={conversation.groupId ?? ""}
+                onChange={(event) => void moveConversation(conversation, event.target.value || null)}
+              >
+                <option value="">Ungrouped</option>
+                {groups.map((group) => (
+                  <option key={group.id} value={group.id}>{group.name}</option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              className="conversation-delete-action"
+              onClick={() => requestDelete("chat", conversation.id, conversation.title)}
+            >
+              Delete chat
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <>
@@ -334,20 +580,99 @@ export default function ChatWorkspace() {
             <span className="sidebar-chats-chevron" aria-hidden="true">{chatsOpen ? "▾" : "▸"}</span>
           </button>
           <div id="chat-history-panel" className="chat-history-panel" hidden={!chatsOpen}>
-            <input className="conversation-search" aria-label="Search conversations" placeholder="Search conversations…" value={search} onChange={(event) => setSearch(event.target.value)} />
+            <div className="chat-search-row">
+              <input className="conversation-search" aria-label="Search conversations" placeholder="Search conversations…" value={search} onChange={(event) => setSearch(event.target.value)} />
+              {!searching && !groupFormOpen && (
+                <button type="button" className="chat-group-new" onClick={() => { setGroupFormOpen(true); setPanelNotice(""); setGroupName(""); }}>New group</button>
+              )}
+            </div>
+            {!searching && groupFormOpen && (
+              <form className="chat-group-form chat-group-toolbar" onSubmit={createGroup}>
+                <input
+                  aria-label="Group name"
+                  placeholder="Group name"
+                  maxLength={60}
+                  value={groupName}
+                  onChange={(event) => setGroupName(event.target.value)}
+                  autoFocus
+                />
+                <button type="submit" className="chat-group-form-primary">Create group</button>
+                <button type="button" className="chat-group-form-secondary" onClick={() => { setGroupFormOpen(false); setGroupName(""); }}>Cancel</button>
+              </form>
+            )}
+            {panelNotice && <p className="panel-notice" role="alert">{panelNotice}</p>}
             <nav className="conversation-list" aria-label="Conversations">
-              {listedConversations.map((conversation) => (
-                <button
-                  key={conversation.id}
-                  className={`conversation-link ${conversation.id === conversationId ? "selected" : ""}`}
-                  aria-label={conversation.active ? `${conversation.title} — active run` : conversation.title}
-                  onClick={() => { setChatsOpen(false); setSearch(""); void openConversation(conversation.id); }}
-                >
-                  <span className="conversation-icon">◌</span><span className="conversation-title">{conversation.title}</span>
-                  {conversation.active && <span className="conversation-dot" aria-hidden="true" title="Active run" />}
-                </button>
-              ))}
-              {listedConversations.length === 0 && <p className="empty-sidebar">{search.trim() ? "No matching conversations." : "Your conversations will appear here."}</p>}
+              {searching ? (
+                <>
+                  {listedConversations.map(renderConversationRow)}
+                  {listedConversations.length === 0 && <p className="empty-sidebar">No matching conversations.</p>}
+                </>
+              ) : (
+                <>
+                  {groups.map((group) => {
+                    const collapsed = collapsedSections.has(group.id);
+                    const groupConversations = conversations.filter((conversation) => conversation.groupId === group.id);
+                    const renaming = renamingGroupId === group.id;
+                    return (
+                      <section key={group.id} className="chat-group-section" aria-label={`Group ${group.name}`}>
+                        <div className="chat-group-header">
+                          <button
+                            type="button"
+                            className="chat-group-toggle"
+                            aria-label={`${group.name} (${group.conversationCount})`}
+                            aria-expanded={!collapsed}
+                            onClick={() => toggleSection(group.id)}
+                          >
+                            <span className="conversation-title">{group.name} ({group.conversationCount})</span>
+                            <span className="chat-group-chevron" aria-hidden="true">{collapsed ? "▸" : "▾"}</span>
+                          </button>
+                          <button type="button" className="chat-group-action" aria-label={`Rename group ${group.name}`} onClick={() => startRenameGroup(group)}>✎</button>
+                          <button type="button" className="chat-group-action" aria-label={`Delete group ${group.name}`} onClick={() => requestDelete("group", group.id, group.name)}>×</button>
+                        </div>
+                        {renaming && (
+                          <form className="chat-group-form" onSubmit={(event) => void saveRenameGroup(event, group)}>
+                            <input
+                              aria-label={`Rename group ${group.name}`}
+                              maxLength={60}
+                              value={renameValue}
+                              onChange={(event) => setRenameValue(event.target.value)}
+                              autoFocus
+                            />
+                            <button type="submit" className="chat-group-form-primary">Save group</button>
+                            <button type="button" className="chat-group-form-secondary" onClick={() => { setRenamingGroupId(null); setRenameValue(""); }}>Cancel</button>
+                          </form>
+                        )}
+                        {!collapsed && groupConversations.map(renderConversationRow)}
+                        {!collapsed && groupConversations.length === 0 && <p className="chat-group-empty">No conversations in this group.</p>}
+                      </section>
+                    );
+                  })}
+                  <section className="chat-group-section" aria-label="Ungrouped">
+                    {(() => {
+                      const collapsed = collapsedSections.has("__ungrouped__");
+                      return (
+                        <>
+                          <div className="chat-group-header">
+                            <button
+                              type="button"
+                              className="chat-group-toggle"
+                              aria-label={`Ungrouped (${ungroupedConversations.length})`}
+                              aria-expanded={!collapsed}
+                              onClick={() => toggleSection("__ungrouped__")}
+                            >
+                              <span className="conversation-title">Ungrouped ({ungroupedConversations.length})</span>
+                              <span className="chat-group-chevron" aria-hidden="true">{collapsed ? "▸" : "▾"}</span>
+                            </button>
+                          </div>
+                          {!collapsed && ungroupedConversations.map(renderConversationRow)}
+                          {!collapsed && ungroupedConversations.length === 0 && <p className="chat-group-empty">No ungrouped conversations.</p>}
+                        </>
+                      );
+                    })()}
+                  </section>
+                  {conversations.length === 0 && <p className="empty-sidebar">Your conversations will appear here.</p>}
+                </>
+              )}
             </nav>
           </div>
         </div>
@@ -450,6 +775,32 @@ export default function ChatWorkspace() {
         </form>
       </section>
     </main>
+    {confirmDelete && (
+      <div className="chat-confirm-backdrop">
+        <div
+          className="chat-confirm-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="chat-confirm-title"
+        >
+          <h2 id="chat-confirm-title">
+            {confirmDelete.kind === "group" ? `Delete group "${confirmDelete.name}"?` : `Delete chat "${confirmDelete.name}"?`}
+          </h2>
+          <p>
+            {confirmDelete.kind === "group"
+              ? "Chats in this group will move to Ungrouped. Chats are not deleted."
+              : "This permanently deletes the chat and its messages. This cannot be undone."}
+          </p>
+          {confirmError && <p className="chat-confirm-error" role="alert">{confirmError}</p>}
+          <div className="chat-confirm-actions">
+            <button type="button" ref={confirmCancelRef} className="subtle-button" onClick={closeConfirm}>Cancel</button>
+            <button type="button" className="danger-button" onClick={() => void confirmDeleteAction()} disabled={confirmBusy}>
+              {confirmDelete.kind === "group" ? "Delete group" : "Delete chat"}
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
     <CommandPalette />
     </>
   );
