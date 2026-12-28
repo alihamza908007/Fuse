@@ -13,6 +13,7 @@ export async function GET() {
         id: true,
         title: true,
         pinned: true,
+        groupId: true,
         updatedAt: true,
         _count: { select: { messages: true } },
         runs: { orderBy: { createdAt: "desc" }, take: 1, select: { status: true, heartbeatAt: true } }

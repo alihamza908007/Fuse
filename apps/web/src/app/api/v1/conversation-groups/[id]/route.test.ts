@@ -146,8 +146,8 @@ describe("DELETE /api/v1/conversation-groups/[id]", () => {
       data: { groupId: null }
     });
     expect(tx.conversationGroup.delete).toHaveBeenCalledWith({ where: { id: "group-1" } });
-    expect(tx.conversation.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
-      tx.conversationGroup.delete.mock.invocationCallOrder[0]
+    expect(tx.conversation.updateMany.mock.invocationCallOrder[0]!).toBeLessThan(
+      tx.conversationGroup.delete.mock.invocationCallOrder[0]!
     );
   });
 
