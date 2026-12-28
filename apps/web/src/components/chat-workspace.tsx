@@ -23,6 +23,7 @@ export default function ChatWorkspace() {
   const [groups, setGroups] = useState<ConversationGroup[]>([]);
   const [searchResults, setSearchResults] = useState<Conversation[]>([]);
   const [search, setSearch] = useState("");
+  const [searchRevision, setSearchRevision] = useState(0);
   const [panelNotice, setPanelNotice] = useState("");
   const [groupFormOpen, setGroupFormOpen] = useState(false);
   const [groupName, setGroupName] = useState("");
@@ -34,6 +35,7 @@ export default function ChatWorkspace() {
   const [confirmError, setConfirmError] = useState("");
   const [confirmBusy, setConfirmBusy] = useState(false);
   const confirmCancelRef = useRef<HTMLButtonElement>(null);
+  const confirmReturnFocusRef = useRef<HTMLElement | null>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
@@ -87,6 +89,7 @@ export default function ChatWorkspace() {
 
   const refreshAll = useCallback(async () => {
     await Promise.all([refreshConversations(), refreshGroups()]);
+    setSearchRevision((revision) => revision + 1);
   }, [refreshConversations, refreshGroups]);
 
   const openConversation = useCallback(async (id: string) => {
@@ -145,15 +148,14 @@ export default function ChatWorkspace() {
       }
     }, 250);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [search]);
+  }, [search, searchRevision]);
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, streamText, busy]);
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       if (confirmDelete) {
         event.preventDefault();
-        setConfirmDelete(null);
-        setConfirmError("");
+        closeConfirm();
         return;
       }
       if (openMenuId) {
@@ -422,14 +424,29 @@ export default function ChatWorkspace() {
   }
 
   function requestDelete(kind: "chat" | "group", id: string, name: string) {
+    const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const chatActionsToggle = kind === "chat"
+      ? Array.from(document.querySelectorAll<HTMLElement>("button")).find(
+          (element) => element.getAttribute("aria-label") === `Chat actions for ${name}`
+        ) ?? null
+      : null;
+    confirmReturnFocusRef.current = chatActionsToggle ?? active;
     setOpenMenuId(null);
     setConfirmError("");
     setConfirmDelete({ kind, id, name });
   }
 
-  function closeConfirm() {
+  function restoreConfirmFocus() {
+    const target = confirmReturnFocusRef.current;
+    confirmReturnFocusRef.current = null;
+    if (target?.isConnected) target.focus();
+    else chatsToggleRef.current?.focus();
+  }
+
+  function closeConfirm(restoreFocus = true) {
     setConfirmDelete(null);
     setConfirmError("");
+    if (restoreFocus) window.requestAnimationFrame(restoreConfirmFocus);
   }
 
   async function confirmDeleteAction() {
@@ -447,7 +464,15 @@ export default function ChatWorkspace() {
         setConfirmError(await readApiError(response, fallback));
         return;
       }
-      closeConfirm();
+      closeConfirm(false);
+      if (target.kind === "group") {
+        setSearchResults((current) => current.map((conversation) => (
+          conversation.groupId === target.id ? { ...conversation, groupId: null } : conversation
+        )));
+      }
+      if (target.kind === "chat") {
+        setSearchResults((current) => current.filter((conversation) => conversation.id !== target.id));
+      }
       if (target.kind === "chat" && conversationId === target.id) {
         setConversationId(null);
         setMessages([]);
@@ -465,6 +490,7 @@ export default function ChatWorkspace() {
         }
       }
       await refreshAll();
+      window.requestAnimationFrame(restoreConfirmFocus);
     } catch {
       setConfirmError(target.kind === "group" ? "Could not delete the group." : "Could not delete this conversation.");
     } finally {
@@ -485,9 +511,32 @@ export default function ChatWorkspace() {
         return;
       }
       setOpenMenuId(null);
+      setSearchResults((current) => current.map((item) => (
+        item.id === conversation.id ? { ...item, groupId } : item
+      )));
       await refreshAll();
     } catch {
       setPanelNotice("Could not move this conversation.");
+    }
+  }
+
+  function handleDialogKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key !== "Tab") return;
+    const focusables = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href]'
+    )).filter((element) => element.offsetParent !== null);
+    if (focusables.length === 0) {
+      event.preventDefault();
+      return;
+    }
+    const first = focusables[0]!;
+    const last = focusables[focusables.length - 1]!;
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
     }
   }
 
@@ -782,18 +831,20 @@ export default function ChatWorkspace() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="chat-confirm-title"
+          aria-describedby="chat-confirm-description"
+          onKeyDown={handleDialogKeyDown}
         >
           <h2 id="chat-confirm-title">
             {confirmDelete.kind === "group" ? `Delete group "${confirmDelete.name}"?` : `Delete chat "${confirmDelete.name}"?`}
           </h2>
-          <p>
+          <p id="chat-confirm-description">
             {confirmDelete.kind === "group"
               ? "Chats in this group will move to Ungrouped. Chats are not deleted."
               : "This permanently deletes the chat and its messages. This cannot be undone."}
           </p>
           {confirmError && <p className="chat-confirm-error" role="alert">{confirmError}</p>}
           <div className="chat-confirm-actions">
-            <button type="button" ref={confirmCancelRef} className="subtle-button" onClick={closeConfirm}>Cancel</button>
+            <button type="button" ref={confirmCancelRef} className="subtle-button" onClick={() => closeConfirm()}>Cancel</button>
             <button type="button" className="danger-button" onClick={() => void confirmDeleteAction()} disabled={confirmBusy}>
               {confirmDelete.kind === "group" ? "Delete group" : "Delete chat"}
             </button>

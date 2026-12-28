@@ -463,3 +463,62 @@ test("confirmation dialog fits a narrow mobile viewport without overflow", async
   await expect(page.locator("#chat-history-panel")).toBeVisible();
   await context.close();
 });
+
+test("search mode keeps move and delete actions in sync with the backing chats", async ({ page }) => {
+  const state = await mockChatGroupApis(page, {
+    groups: [{ id: "group-work", name: "Work" }],
+    chats: [
+      { id: "chat-a", title: "Chat A", groupId: null, active: false },
+      { id: "chat-b", title: "Chat B", groupId: null, active: false }
+    ]
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Recent chats (2)" }).click();
+  const search = page.getByRole("textbox", { name: "Search conversations" });
+  await search.fill("Chat");
+
+  await page.getByRole("button", { name: "Chat actions for Chat A" }).click();
+  const moveSelect = page.getByLabel("Move Chat A to group");
+  await expect(moveSelect).toHaveValue("");
+  await moveSelect.selectOption({ label: "Work" });
+  await expect(page.getByLabel("Move Chat A to group")).toHaveCount(0);
+  await page.getByRole("button", { name: "Chat actions for Chat A" }).click();
+  await expect(page.getByLabel("Move Chat A to group")).toHaveValue("group-work");
+  expect(state.chats.find((chat) => chat.id === "chat-a")?.groupId).toBe("group-work");
+
+  await page.getByRole("button", { name: "Chat actions for Chat B" }).click();
+  await page.getByRole("button", { name: "Delete chat" }).click();
+  const dialog = page.getByRole("dialog", { name: 'Delete chat "Chat B"?' });
+  await dialog.getByRole("button", { name: "Delete chat" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("button", { name: "Chat B", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Chat A", exact: true })).toBeVisible();
+  expect(state.deletedChatIds).toEqual(["chat-b"]);
+});
+
+test("confirmation dialog traps focus and restores it to the trigger on close", async ({ page }) => {
+  await mockChatGroupApis(page, {
+    groups: [{ id: "group-work", name: "Work" }],
+    chats: [{ id: "chat-a", title: "Chat A", groupId: "group-work", active: false }]
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Recent chats (1)" }).click();
+  const trigger = page.getByRole("button", { name: "Delete group Work" });
+  await trigger.click();
+
+  const dialog = page.getByRole("dialog", { name: 'Delete group "Work"?' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await expect(dialog).toHaveAttribute("aria-describedby", "chat-confirm-description");
+
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: "Delete group" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(dialog.getByRole("button", { name: "Delete group" })).toBeFocused();
+
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+});

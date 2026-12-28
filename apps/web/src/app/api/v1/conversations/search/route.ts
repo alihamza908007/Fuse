@@ -25,6 +25,7 @@ export async function GET(request: Request) {
         id: true,
         title: true,
         pinned: true,
+        groupId: true,
         updatedAt: true,
         _count: { select: { messages: true } },
         runs: { orderBy: { createdAt: "desc" }, take: 1, select: { status: true, heartbeatAt: true } }
