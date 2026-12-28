@@ -377,3 +377,89 @@ test("search remains flat across grouped chats and clear restores groups", async
   await expect(page.getByRole("region", { name: "Group Work" })).toBeVisible();
   await expect(page.getByRole("button", { name: "New group" })).toBeVisible();
 });
+
+test("refuses to delete a chat with an active run and keeps it in the list", async ({ page }) => {
+  const state = await mockChatGroupApis(page);
+  await page.goto("/?conversation=chat-a");
+  await page.getByRole("button", { name: "Recent chats (2)" }).click();
+  await page.getByRole("button", { name: "Chat actions for Chat A" }).click();
+  await page.getByRole("button", { name: "Delete chat" }).click();
+
+  const dialog = page.getByRole("dialog", { name: 'Delete chat "Chat A"?' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await expect(dialog).toContainText("This permanently deletes the chat and its messages. This cannot be undone.");
+
+  await dialog.getByRole("button", { name: "Delete chat" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Stop the active run before deleting this conversation.");
+  await expect(dialog).toBeVisible();
+  await expect(page.getByRole("button", { name: "Chat A — active run", exact: true })).toBeVisible();
+  expect(state.deletedChatIds).toEqual([]);
+
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("button", { name: "Chat A — active run", exact: true })).toBeVisible();
+});
+
+test("deletes an inactive chat after confirmation, resets the workspace and clears the URL", async ({ page }) => {
+  const state = await mockChatGroupApis(page);
+  await page.goto("/?conversation=chat-b");
+  await expect(page.getByRole("heading", { name: "Chat B" })).toBeVisible();
+  await page.getByRole("button", { name: "Recent chats (2)" }).click();
+
+  await page.getByRole("button", { name: "Chat actions for Chat B" }).click();
+  await page.getByRole("button", { name: "Delete chat" }).click();
+  const dialog = page.getByRole("dialog", { name: 'Delete chat "Chat B"?' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("button", { name: "Chat B", exact: true })).toBeVisible();
+  expect(state.deletedChatIds).toEqual([]);
+
+  await page.getByRole("button", { name: "Chat actions for Chat B" }).click();
+  await page.getByRole("button", { name: "Delete chat" }).click();
+  await page.getByRole("dialog", { name: 'Delete chat "Chat B"?' }).getByRole("button", { name: "Delete chat" }).click();
+
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(page.getByRole("button", { name: "Chat B", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "What are we working on?" })).toBeVisible();
+  expect(new URL(page.url()).searchParams.has("conversation")).toBe(false);
+  expect(state.deletedChatIds).toEqual(["chat-b"]);
+  expect(state.chats.map((chat) => chat.id)).toEqual(["chat-a"]);
+  await expect(page.getByRole("button", { name: "Chat A — active run", exact: true })).toBeVisible();
+});
+
+test("confirmation dialog fits a narrow mobile viewport without overflow", async ({ browser }) => {
+  const viewport = { width: 390, height: 844 };
+  const context = await browser.newContext({ viewport });
+  const page = await context.newPage();
+  await mockChatGroupApis(page, {
+    groups: [{ id: "group-work", name: "Work" }],
+    chats: [
+      { id: "chat-a", title: "Chat A", groupId: "group-work", active: true },
+      { id: "chat-b", title: "Chat B", groupId: null, active: false }
+    ]
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Recent chats (2)" }).click();
+  await page.getByRole("button", { name: "Delete group Work" }).click();
+
+  const dialog = page.getByRole("dialog", { name: 'Delete group "Work"?' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  const box = await dialog.boundingBox();
+  expect(box).not.toBeNull();
+  if (!box) throw new Error("Confirmation dialog has no bounding box.");
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(viewport.width + 1);
+  expect(box.y + box.height).toBeLessThanOrEqual(viewport.height + 1);
+
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow).toBeLessThanOrEqual(1);
+
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(page.locator("#chat-history-panel")).toBeVisible();
+  await context.close();
+});

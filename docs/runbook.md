@@ -130,3 +130,5 @@ The migration enables `vector`; setup verification fails if it is missing.
 - The optional launchd agent supervises only the worker, does not start Docker or the web app, and pauses when the machine sleeps or is powered off.
 
 If the chat sidebar reports conversations unavailable or `/api/v1/conversations` returns `503`, the web app is running but PostgreSQL is unreachable. Start Docker Desktop and run `pnpm db:up`, then check `pnpm db:deploy` and `GET /api/v1/status`.
+
+The chat sidebar supports folder-style groups: each chat belongs to at most one group, and ungrouped chats remain under **Ungrouped**. Deleting a group moves its chats to **Ungrouped** in the same transaction and never deletes the chats. Chat and group deletion ask for confirmation before proceeding, and chats with an active run must be stopped before they can be deleted.

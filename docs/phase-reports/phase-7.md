@@ -160,3 +160,9 @@ Live checks additionally ran `pnpm dev` (web + worker) with local Ollama and Pos
 ## Commit status
 
 Phase 7 design/plan and implementation are committed on `main`, from `5225a4e` (design/plan) through `7e8467d`, `513e65d`, `2beb6a6`, `d81787d`, `85b7809`, `64f89f2`, `a678f2b`, `45ebf92`, `4f8b5fb`, `9afd64c`, `1531f2c`, `6523e14`, `b8594b3` (live-fix), `d7aba6f`/`6b29bef` (chat dropdown design/plan) and `fcdc8bb` (chat dropdown implementation). This 2026-12-24 review-fix pass and report/spec/plan reconciliation are committed on top.
+
+## Follow-up (2026-12-28): grouped chat sidebar and actions
+
+- The chat sidebar now supports folder-style groups: chats can be moved between named groups or **Ungrouped** from each chat's actions menu, groups can be created, renamed, collapsed and deleted, and search remains flat across all chats.
+- Deleting a group moves its chats to **Ungrouped** atomically and never deletes chats. Deleting a chat or group requires confirmation; deleting a chat with an active run is refused with a sanitized `CONVERSATION_ACTIVE` notice, and deleting the selected chat resets the workspace and clears the `?conversation=` deep link.
+- Covered by `tests/integration/chat-groups-api.test.ts` and `tests/e2e/chat-groups.spec.ts` (desktop/mobile layout bounds, grouped search, move/rename/delete flows, active-run refusal and inactive chat deletion).
