@@ -178,7 +178,7 @@ export default function TaskCenter() {
     <AppShell active="/tasks" className="task-page">
 
       <section className="task-content">
-        <div className="memory-heading">
+        <div className="page-heading">
           <p className="setup-eyebrow">DURABLE WORK</p>
           <h1>Tasks</h1>
           <p>Give FUSE a job. It plans, runs step by step, survives restarts, and asks before writing files.</p>
@@ -246,6 +246,7 @@ export default function TaskCenter() {
             ))}
           </section>
 
+          {selectedId && (
           <section className="task-detail" aria-label="Task detail">
             {!detail && <p className="setup-empty">Select a task to inspect it.</p>}
             {detail && (
@@ -351,6 +352,7 @@ export default function TaskCenter() {
               </>
             )}
           </section>
+          )}
         </div>
 
         <section className="setup-card task-retention">
