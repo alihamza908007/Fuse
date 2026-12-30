@@ -92,7 +92,7 @@ describe("proactivity event engine", () => {
   });
 
   it("creates a real auditable approval for REQUEST_APPROVAL rules", async () => {
-    const event = await createEvent();
+    await createEvent();
     await createRule({ action: "REQUEST_APPROVAL", params: { reason: "Needs a decision" } });
     await processSystemEvents();
     const approvals = await db.approval.findMany();

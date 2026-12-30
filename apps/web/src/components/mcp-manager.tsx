@@ -542,7 +542,6 @@ export default function McpManager() {
         <div className="mcp-list">
           {servers.map((server) => {
             const authorized = Boolean(server.authorizedAt);
-            const tested = server.status === "TEST_SUCCEEDED";
             const enabledTools = server.tools.filter((tool) => tool.enabled).length;
             const busy = busyServerId === server.id;
             const showPreview = preview && previewServerId === server.id;

@@ -93,7 +93,7 @@ describe("discoverSkills imported sources and collisions", () => {
     const file = path.join(root, "writer", "SKILL.md");
     const existing = { id: "row-1", slug: "writer-legacy", originPath: file, source: "EXTERNAL", enabled: false };
     vi.mocked(db.skill.findUnique).mockResolvedValue(existing as never);
-    vi.mocked(db.skill.update).mockImplementation((({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => ({ ...existing, ...data })) as never);
+    vi.mocked(db.skill.update).mockImplementation((({ data }: { where: { id: string }; data: Record<string, unknown> }) => ({ ...existing, ...data })) as never);
     const outcome = await discoverSkills([{ id: "root", label: "Root", path: root, enabled: true }]);
     expect(outcome.skills[0]?.slug).toBe("writer-legacy");
     expect(db.skill.findUnique).toHaveBeenCalledWith({ where: { originPath: file } });

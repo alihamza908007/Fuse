@@ -17,7 +17,7 @@ import { reconcileTaskStatusEvents } from "./system-events";
 import { enqueueDueProactivityOccurrences } from "./proactivity-scheduler";
 import { failProactivityOccurrenceFromDlq, handleProactivityJob } from "./proactivity-handler";
 import { reconcileQueuedWork, runMaintenance } from "./maintenance";
-import { createNotification, deliverDueNotifications } from "./notification-delivery";
+import { deliverDueNotifications } from "./notification-delivery";
 
 const logger = createLogger("worker");
 const env = loadEnv();

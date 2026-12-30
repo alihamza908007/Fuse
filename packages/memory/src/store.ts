@@ -3,7 +3,7 @@ import { readFile, rename } from "node:fs/promises";
 import { db, Prisma } from "@fuse/database";
 import { resolveInsideRoot } from "@fuse/config";
 import { readMemoryFile, writeMemoryFile } from "./files";
-import { hashContent, parseMemoryMarkdown } from "./markdown";
+import { parseMemoryMarkdown } from "./markdown";
 
 export interface MemoryProposalInput {
   operation: "CREATE" | "UPDATE" | "ARCHIVE";

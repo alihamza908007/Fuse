@@ -27,7 +27,7 @@ describe("GET /api/v1/mcp/servers", () => {
 
   it("returns a sanitized 503 when the database is unreachable", async () => {
     vi.mocked(db.mcpServer.findMany).mockRejectedValue(new Error("Can't reach database server at `127.0.0.1:55432`"));
-    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
 
     const response = await GET();
     expect(response.status).toBe(503);

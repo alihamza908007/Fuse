@@ -1,6 +1,5 @@
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { db, Prisma } from "@fuse/database";
 import { OllamaClient } from "@fuse/ollama";
 import { loadEnv, resolveInsideRoot } from "@fuse/config";

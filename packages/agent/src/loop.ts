@@ -1,12 +1,10 @@
 import { createLogger } from "@fuse/observability";
-import * as z from "zod";
 import type { Checkpoint } from "./checkpoint";
 import { getCheckpoint as readCheckpoint, setCheckpoint as saveCheckpoint } from "./checkpoint";
 import { cancelTask as persistCancellation, isTaskCancelled, resumeTask as clearCancellation } from "./cancel";
 
 const logger = createLogger("agent-loop");
-const AgentStatusSchema = z.enum(["idle", "running", "completed", "failed"]);
-export type AgentStatus = z.infer<typeof AgentStatusSchema>;
+export type AgentStatus = "idle" | "running" | "completed" | "failed";
 export interface AgentRunResult { status: AgentStatus }
 export interface LoopStatus { isRunning: boolean; activeTaskCount: number; runningTasks: string[] }
 
@@ -23,7 +21,7 @@ export interface AgentLoopInterface {
 
 const DEFAULT_INTERVAL = 5_000;
 interface LoopContext { status: AgentStatus; intervalId: NodeJS.Timeout | null; runningTasks: Set<string> }
-let context: LoopContext = { status: "idle", intervalId: null, runningTasks: new Set() };
+const context: LoopContext = { status: "idle", intervalId: null, runningTasks: new Set() };
 
 function getInterval(): number {
   const value = Number.parseInt(process.env.FUSE_AGENT_INTERVAL ?? String(DEFAULT_INTERVAL), 10);

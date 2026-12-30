@@ -154,7 +154,7 @@ export async function writeMemoryFile(root: string, relativePath: string, conten
 		const stat = await fs.stat(fullPath);
 		return { path: normalized, bytes: stat.size };
 	} catch {
-		try { await fs.unlink(tmpPath); } catch {}
+		try { await fs.unlink(tmpPath); } catch { /* best-effort cleanup */ }
 		throw new Error(`Failed to write memory file: ${relativePath}`);
 	}
 }

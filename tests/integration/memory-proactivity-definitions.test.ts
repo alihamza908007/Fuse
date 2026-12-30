@@ -7,7 +7,7 @@ import { parseCron } from "../../packages/contracts/src/cron";
 import { ProactivityScheduleSchema } from "../../packages/contracts/src/proactivity";
 import { GET as getSchedules, PUT as putSchedule } from "../../apps/web/src/app/api/v1/proactivity/schedules/route";
 import { GET as getReminders, POST as postReminder, PUT as putReminder } from "../../apps/web/src/app/api/v1/proactivity/reminders/route";
-import { GET as getStanding, PUT as putStanding } from "../../apps/web/src/app/api/v1/proactivity/standing-instructions/route";
+import { PUT as putStanding } from "../../apps/web/src/app/api/v1/proactivity/standing-instructions/route";
 import { GET as getSystemEvents } from "../../apps/web/src/app/api/v1/proactivity/system-events/route";
 import { GET as getNotifications } from "../../apps/web/src/app/api/v1/proactivity/notifications/route";
 import { GET as getRules, PUT as putRule } from "../../apps/web/src/app/api/v1/proactivity/rules/route";

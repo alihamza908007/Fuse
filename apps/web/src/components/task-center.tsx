@@ -122,7 +122,6 @@ export default function TaskCenter() {
       });
       const body = await response.json().catch(() => null);
       if (!response.ok) {
-        const code = body?.error?.code;
         if (response.status === 422 || response.status === 409) setSetupRequired(true);
         setNotice(body?.error?.message ?? "Could not create the task.");
         return;

@@ -1,5 +1,3 @@
-import { redact } from "@fuse/config";
-
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
 const LEVELS: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 } as const;

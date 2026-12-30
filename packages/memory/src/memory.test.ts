@@ -4,7 +4,6 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   ensureMemoryDirectory,
-  ensureWorkspaceDirectory,
   listMemoryFiles,
   readMemoryFile,
   writeMemoryFile
